@@ -1,0 +1,19 @@
+services:
+  gateway:
+    build: ./gateway
+    ports:
+      - "8000:8000"
+    environment:
+      CHECKOUT_URL: http://checkout:8000
+    depends_on:
+      - checkout
+
+  checkout:
+    build: ./checkout
+    environment:
+      INVENTORY_URL: http://inventory:8000
+    depends_on:
+      - inventory
+
+  inventory:
+    build: ./inventory
