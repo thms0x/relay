@@ -1,26 +1,40 @@
-from threading import Lock
+from .repository import InventoryRepository
+
+class ProductNotFound(Exception):
+    pass
+
+class InsufficientStock(Exception):
+    pass
 
 class InventoryService:
-    def __init__(self):
-        self._stock = {
-            "keyboard": 20,
-            "mouse": 10,
-        }
-        self._lock = Lock()
+    def __init__(self, repository: InventoryRepository):
+        self._repository = repository
 
-    def get_stock(self, sku: str) -> int | None:
-        with self._lock:
-            return self._stock.get(sku)
+    async def get_stock(self, sku: str) -> int | None:
+        quantity = await self._repository.get_stock(sku)
 
-    def reserve(self, sku: str, quantity: int) -> bool:
-        with self._lock:
-            available = self._stock.get(sku, 0)
+        if quantity is None:
+            raise ProductNotFound(sku)
 
-            if quantity <= 0 or available < quantity:
-                return False
+        return quantity
+        
+    async def reserve(self, sku: str, quantity: int) -> None:
+        if quantity <= 0:
+            raise ValueError("Quantity must be postivie.")
 
-            self._stock[sku] -= quantity
-            return True
+        success = await self._repository.reserve(
+            sku=sku,
+            quantity=quantity
+        )
+
+        if not success:
+            if not await self._repository.product_exists(sku):
+                raise ProductNotFound(sku)
+
+            raise InsufficientStock(sku)
+
+        
+        
 
 
 

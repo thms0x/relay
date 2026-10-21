@@ -17,3 +17,25 @@ services:
 
   inventory:
     build: ./inventory
+    environment:
+      DATABASE_URL: postgresql+asyncpg://inventory_user:local_dev_passwd@postgres:5432/inventory_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: inventory_user
+      POSTGRES_PASSWORD: local_dev_passwd
+      POSTGRES_DB: inventory_db
+    volumes:
+      - inventory_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "inventory_user", "-d", "inventory_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  inventory_data:
