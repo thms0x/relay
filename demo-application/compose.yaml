@@ -5,6 +5,10 @@ services:
       - "8000:8000"
     environment:
       CHECKOUT_URL: http://checkout:8000
+      OTEL_SERVICE_NAME: gateway
+      OTEL_TRACES_EXPORTER: console
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
     depends_on:
       - checkout
 

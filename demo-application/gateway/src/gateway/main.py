@@ -30,3 +30,6 @@ async def checkout(order: OrderRequest):
     except (httpx.TimeoutException, httpx.RequestError):
         raise HTTPException(503, "Checkout service unavailable")
 
+@app.get("/health")
+def health():
+    return {"status": "ok"}
