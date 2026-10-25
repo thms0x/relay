@@ -17,6 +17,6 @@ class CheckoutService:
 
             return {
                 "status": "confirmed",
-                "sku": "sku",
-                "quantity": "quantity"
+                "sku": sku,
+                "quantity": quantity
             }

@@ -16,6 +16,10 @@ services:
     build: ./checkout
     environment:
       INVENTORY_URL: http://inventory:8000
+      OTEL_SERVICE_NAME: checkout
+      OTEL_TRACES_EXPORTER: console
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
     depends_on:
       - inventory
 
@@ -23,6 +27,10 @@ services:
     build: ./inventory
     environment:
       DATABASE_URL: postgresql+asyncpg://inventory_user:local_dev_passwd@postgres:5432/inventory_db
+      OTEL_SERVICE_NAME: inventory
+      OTEL_TRACES_EXPORTER: console
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
     depends_on:
       postgres:
         condition: service_healthy
