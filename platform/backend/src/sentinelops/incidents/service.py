@@ -1,5 +1,6 @@
 from datetime import datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
+
 from sentinelops.incidents.schemas import AltertManagerAltert, Incident
 
 class IncidentService:
@@ -19,3 +20,18 @@ class IncidentService:
         )
         self.incidents[str(incident.id)] = incident
         return incident
+
+    def get_or_create_incident(self, alert: AltertManagerAltert) -> tuple[Incident, bool]:
+
+        for incident in self.incidents.values():
+            if incident.alert_fingerprint == alert.fingerprint and incident.status != "resolved":
+                return incident, False  
+
+        new_incident = self.create_incident(alert)
+        return new_incident, True
+
+    def get_incident(self, incident_id: UUID) -> Incident | None:
+        return self.incidents.get(str(incident_id))
+
+    def list_incidents(self) -> list[Incident]:
+        return list(self.incidents.values())
