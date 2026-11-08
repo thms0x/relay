@@ -4,12 +4,14 @@ from curses.ascii import HT
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from .database import get_db
 from .repository import InventoryRepository
 from .service import (InventoryService, ProductNotFound, InsufficientStock)
 
 app = FastAPI(title="Inventory Service")
+Instrumentator().instrument(app).expose(app)
 
 def get_inventory_service(session: AsyncSession = Depends(get_db),) -> InventoryService:
     repository = InventoryRepository(session)

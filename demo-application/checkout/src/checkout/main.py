@@ -3,10 +3,13 @@ import httpx
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from .service import CheckoutService
 
 app = FastAPI(title="Checkout Service")
+
+Instrumentator().instrument(app).expose(app)
 
 checkout = CheckoutService(
     inventory_url= os.environ["INVENTORY_URL"]
