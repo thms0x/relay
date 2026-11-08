@@ -1,27 +1,30 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
+from sentinelops.database import get_db
 from sentinelops.incidents.schemas import AlertManagerWebhook, Incident
-from sentinelops.incidents.service import IncidentService
+from sentinelops.incidents.service import IncidentRepository, IncidentService
 
 router = APIRouter()
 
-incident_service = IncidentService()
 
 @router.post("/webhooks/alertmanager")
-async def receive_alert(payload: AlertManagerWebhook):
+async def receive_alert(payload: AlertManagerWebhook, session: AsyncSession = Depends(get_db)):
+    service = IncidentService(IncidentRepository(session))
     incidents = []
     created = 0
 
-    for alert in payload.alerts:
-        if(alert.status != "firing"):
-            continue
+    async with session.begin():
+        for alert in payload.alerts:
+            if(alert.status != "firing"):
+                continue
 
-        incident, was_created = incident_service.get_or_create_incident(alert)
-        incidents.append(incident)
+            incident, was_created = await service.get_or_create_incident(alert)
+            incidents.append(incident)
 
-        if was_created:
-            created += 1
+            if was_created:
+                created += 1
 
 
     return{
@@ -30,12 +33,14 @@ async def receive_alert(payload: AlertManagerWebhook):
     }
 
 @router.get("/incidents", response_model=list[Incident])
-async def list_incidents():
-    return incident_service.list_incidents()
+async def list_incidents(session: AsyncSession = Depends(get_db)):
+    service = IncidentService(IncidentRepository(session))
+    return await service.list_incidents()
 
 @router.get("/incidents/{incident_id}", response_model=Incident)
-async def get_incident(incident_id: UUID):
-    incident = incident_service.get_incident(incident_id)
+async def get_incident(incident_id: UUID, session: AsyncSession = Depends(get_db)):
+    service = IncidentService(IncidentRepository(session))
+    incident = service.get_incident(incident_id)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
     return incident

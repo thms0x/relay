@@ -2,36 +2,43 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sentinelops.incidents.schemas import AltertManagerAltert, Incident
+from sentinelops.incidents.repository import IncidentRepository
+from sentinelops.models import IncidentRecord
 
 class IncidentService:
-    def __init__(self):
-        self.incidents: dict[str, Incident] = {}
+    def __init__(self, repository: IncidentRepository):
+        self.repository = repository
 
-    def create_incident(self, alert: AltertManagerAltert) -> Incident:
-        incident = Incident(
-            id=uuid4(),
-            alert_fingerprint=alert.fingerprint,
-            title=alert.annotations.get("title", "No title"),
-            service=alert.labels.get("service", "Unknown service"),
-            severity=alert.labels.get("severity", "Unknown severity"),
-            summary=alert.annotations.get("summary", "No summary"),
-            status="open",
-            created_at=datetime.utcnow()
-        )
-        self.incidents[str(incident.id)] = incident
-        return incident
+    async def get_or_create_incident(self, alert: AltertManagerAltert) -> tuple[Incident, bool]:
+        existing = await self.repository.get_active_by_fingerprint(alert.fingerprint)
 
-    def get_or_create_incident(self, alert: AltertManagerAltert) -> tuple[Incident, bool]:
+        if existing != None:
+            return Incident.model_validate(existing), False
 
-        for incident in self.incidents.values():
-            if incident.alert_fingerprint == alert.fingerprint and incident.status != "resolved":
-                return incident, False  
+        incident = IncidentRecord(
+                    id=uuid4(),
+                    alert_fingerprint=alert.fingerprint,
+                    title=alert.annotations.get("title", "No title"),
+                    service=alert.labels.get("service", "Unknown service"),
+                    severity=alert.labels.get("severity", "Unknown severity"),
+                    summary=alert.annotations.get("summary", "No summary"),
+                    status="open",
+                    created_at=datetime.utcnow()
+                )
 
-        new_incident = self.create_incident(alert)
-        return new_incident, True
+        saved = await self.repository.add_incident(incident)
 
-    def get_incident(self, incident_id: UUID) -> Incident | None:
-        return self.incidents.get(str(incident_id))
+        return Incident.model_validate(saved), True
+        
+        
 
-    def list_incidents(self) -> list[Incident]:
-        return list(self.incidents.values())
+    async def get_incident(self, incident_id: UUID) -> Incident | None:
+        record = await self.repository.get_by_id(incident_id)
+
+        if record is None: 
+            return None
+        return Incident.model_validate(record)
+
+    async def list_incidents(self) -> list[Incident]:
+        records = await self.repository.list_incidents()
+        return [Incident.model_validate(record) for record in records]

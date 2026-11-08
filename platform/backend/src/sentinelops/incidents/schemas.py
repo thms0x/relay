@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 
@@ -18,6 +18,8 @@ class AlertManagerWebhook(BaseModel):
     alerts: list[AltertManagerAltert]
 
 class Incident(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    
     id: UUID
     alert_fingerprint: str
     title: str
