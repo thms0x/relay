@@ -1,6 +1,7 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinelops.models import IncidentRecord
@@ -31,3 +32,28 @@ class IncidentRepository:
         await self.session.refresh(incident)
         return incident
 
+
+    async def insert_if_absent(
+        self,
+        record: IncidentRecord,
+    ) -> IncidentRecord | None:
+        statement = (
+            insert(IncidentRecord)
+            .values(
+                id=record.id,
+                alert_fingerprint=record.alert_fingerprint,
+                title=record.title,
+                service=record.service,
+                severity=record.severity,
+                summary=record.summary,
+                status=record.status,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[IncidentRecord.alert_fingerprint],
+                index_where=text("status <> 'resolved'"),
+            )
+            .returning(IncidentRecord)
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()

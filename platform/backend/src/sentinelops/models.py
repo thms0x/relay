@@ -1,7 +1,7 @@
 from uuid import UUID, uuid4
 from datetime import datetime
 
-from sqlalchemy import DateTime, String, func
+from sqlalchemy import DateTime, String, func, Index, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
@@ -26,3 +26,10 @@ class IncidentRecord(Base):
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+Index(
+    "uq_incidents_active_fingerprint",
+    IncidentRecord.alert_fingerprint,
+    unique=True,
+    postgresql_where=text("status <> 'resolved'"),
+)

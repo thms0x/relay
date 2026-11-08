@@ -15,7 +15,7 @@ class IncidentService:
         if existing != None:
             return Incident.model_validate(existing), False
 
-        incident = IncidentRecord(
+        record = IncidentRecord(
                     id=uuid4(),
                     alert_fingerprint=alert.fingerprint,
                     title=alert.annotations.get("title", "No title"),
@@ -26,9 +26,20 @@ class IncidentService:
                     created_at=datetime.utcnow()
                 )
 
-        saved = await self.repository.add_incident(incident)
+        saved = await self.repository.insert_if_absent(record)
 
-        return Incident.model_validate(saved), True
+        if saved is not None:
+            return Incident.model_validate(saved), True
+
+        existing = await self.repository.get_active_by_fingerprint(
+            alert.fingerprint
+        )
+
+        if existing is None:
+            raise RuntimeError("Conflicting incident could not be found")
+
+        return Incident.model_validate(existing), False
+
         
         
 
