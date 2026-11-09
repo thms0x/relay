@@ -4,7 +4,8 @@ from uuid import UUID
 
 from sentinelops.database import get_db
 from sentinelops.incidents.schemas import AlertManagerWebhook, Incident
-from sentinelops.incidents.service import IncidentRepository, IncidentService
+from sentinelops.incidents.repository import IncidentRepository
+from sentinelops.incidents.service import IncidentService
 
 router = APIRouter()
 
@@ -17,15 +18,13 @@ async def receive_alert(payload: AlertManagerWebhook, session: AsyncSession = De
 
     async with session.begin():
         for alert in payload.alerts:
-            if(alert.status != "firing"):
-                continue
+            if alert.status == "firing":
+                incident, was_created = await service.get_or_create_incident(alert)
+                incidents.append(incident)
+                created += 1 if was_created else 0
 
-            incident, was_created = await service.get_or_create_incident(alert)
-            incidents.append(incident)
-
-            if was_created:
-                created += 1
-
+            elif alert.status == "resolved":
+                resolved_incident = await service.resolve_incident(alert.fingerprint)
 
     return{
         "created": created,
@@ -40,7 +39,7 @@ async def list_incidents(session: AsyncSession = Depends(get_db)):
 @router.get("/incidents/{incident_id}", response_model=Incident)
 async def get_incident(incident_id: UUID, session: AsyncSession = Depends(get_db)):
     service = IncidentService(IncidentRepository(session))
-    incident = service.get_incident(incident_id)
+    incident = await service.get_incident(incident_id)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
     return incident
