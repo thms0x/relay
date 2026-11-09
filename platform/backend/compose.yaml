@@ -8,6 +8,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      default: {}
+      sentinelops-shared:
+        aliases:
+          - sentinelops-api
   postgres:
     image: postgres:17
     environment:
@@ -23,6 +28,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+networks:
+  sentinelops-shared:
+    external: true
 
 volumes:
   sentinelops_data:

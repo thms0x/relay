@@ -1,0 +1,12 @@
+groups:
+  - name: sentinelops-demo
+    rules:
+      - alert: InventoryUnavailable
+        expr: up{job="inventory"} == 0
+        for: 30s
+        labels:
+          service: inventory
+          severity: critical
+        annotations:
+          summary: "Inventory metrics endpoint is unavailable"
+          description: "Prometheus cannot scrape Inventory."
