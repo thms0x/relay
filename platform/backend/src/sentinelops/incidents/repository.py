@@ -1,9 +1,8 @@
 from uuid import UUID
 
-from sqlalchemy import select, text
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from sqlalchemy.dialects.postgresql import insert
 from sentinelops.models import IncidentRecord
 
 class IncidentRepository:
@@ -24,6 +23,19 @@ class IncidentRepository:
                 IncidentRecord.status != "resolved"
             )
         )
+        return result.scalar_one_or_none()
+
+    async def resolve_active_by_fingerprint(self, fingerprint: str) -> IncidentRecord | None:
+        statement = (
+            update(IncidentRecord)
+            .where(
+                IncidentRecord.alert_fingerprint == fingerprint,
+                IncidentRecord.status != "resolved"
+            )
+            .values(status="resolved")
+            .returning(IncidentRecord)
+        )
+        result = await self.session.execute(statement)
         return result.scalar_one_or_none()
 
     async def add_incident(self, incident: IncidentRecord) -> IncidentRecord:
@@ -57,3 +69,5 @@ class IncidentRepository:
 
         result = await self.session.execute(statement)
         return result.scalar_one_or_none()
+
+        
