@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from sentinelops.incidents.schemas import AltertManagerAltert, Incident
@@ -18,12 +18,12 @@ class IncidentService:
         record = IncidentRecord(
                     id=uuid4(),
                     alert_fingerprint=alert.fingerprint,
-                    title=alert.annotations.get("title", "No title"),
+                    title=alert.labels.get("title", "No title"),
                     service=alert.labels.get("service", "Unknown service"),
                     severity=alert.labels.get("severity", "Unknown severity"),
                     summary=alert.annotations.get("summary", "No summary"),
                     status="open",
-                    created_at=datetime.utcnow()
+                    created_at=datetime.now(timezone.utc)
                 )
 
         saved = await self.repository.insert_if_absent(record)
@@ -53,3 +53,12 @@ class IncidentService:
     async def list_incidents(self) -> list[Incident]:
         records = await self.repository.list_incidents()
         return [Incident.model_validate(record) for record in records]
+
+    async def resolve_incident(self, fingerprint: str) -> Incident | None:
+        record = await self.repository.resolve_active_by_fingerprint(fingerprint)
+
+        if record is None:
+            return None
+
+        return Incident.model_validate(record)
+
