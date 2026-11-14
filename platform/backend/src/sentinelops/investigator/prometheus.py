@@ -60,3 +60,45 @@ class PrometheusClient:
                 )
 
             return payload["data"]
+
+    async def label_names(self, selector: str | None = None) -> list[str]:
+        params = {"match[]": selector} if selector else {}
+
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=10.0,
+        ) as client:
+            response = await client.get("/api/v1/labels", params=params)
+            response.raise_for_status()
+
+            payload = response.json()
+
+            if payload["status"] != "success":
+                raise ValueError(f"Label discovery failed: {payload}")
+
+            return payload["data"]
+
+
+    async def label_values(
+        self,
+        label: str,
+        selector: str | None = None,
+    ) -> list[str]:
+        params = {"match[]": selector} if selector else {}
+
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=10.0,
+        ) as client:
+            response = await client.get(
+                f"/api/v1/label/{label}/values",
+                params=params,
+            )
+            response.raise_for_status()
+
+            payload = response.json()
+
+            if payload["status"] != "success":
+                raise ValueError(f"Label discovery failed: {payload}")
+
+            return payload["data"]
