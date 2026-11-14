@@ -27,9 +27,23 @@ async def investigate_incident(incident: Incident) -> dict:
 
     agent = build_agent()
 
+    baseline_summary = {}
+
+    for name, data in baseline["metrics"].items():
+        samples = [
+            sample
+            for series in data["series"]
+            for sample in series["values"]
+        ]
+
+        baseline_summary[name] = {
+            "query": data["query"],
+            "recent_samples": samples[-3:],
+        }
+
     context = {
         "incident": incident.model_dump(mode="json"),
-        "baseline_evidence": baseline,
+        "baseline_evidence": baseline_summary,
     }
 
     result = await agent.ainvoke(
@@ -49,8 +63,13 @@ async def investigate_incident(incident: Incident) -> dict:
             )
         ]
     },
-    config={"recursion_limit": 15},
-)
+        config={"recursion_limit": 25},
+    )
+    for i, message in enumerate(result["messages"]):
+        print(f"\n--- Message {i}: {type(message).__name__} ---")
+        print("Content:", repr(message.content)[:500])
+        print("Tool calls:", getattr(message, "tool_calls", None))
+        print("Metadata:", getattr(message, "response_metadata", {}))
 
     return {
         "incident_id": str(incident.id),

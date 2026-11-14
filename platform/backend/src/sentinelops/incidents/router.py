@@ -7,6 +7,8 @@ from sentinelops.incidents.schemas import AlertManagerWebhook, Incident
 from sentinelops.incidents.repository import IncidentRepository
 from sentinelops.incidents.service import IncidentService
 
+from sentinelops.investigator.service import investigate_incident
+
 router = APIRouter()
 
 
@@ -43,3 +45,21 @@ async def get_incident(incident_id: UUID, session: AsyncSession = Depends(get_db
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
     return incident
+
+@router.post("/incidents/{incident_id}/investigate")
+async def investigate(
+    incident_id: UUID,
+    session: AsyncSession = Depends(get_db),
+):
+    service = IncidentService(IncidentRepository(session))
+
+    async with session.begin():
+        incident = await service.get_incident(incident_id)
+
+    if incident is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Incident not found",
+        )
+
+    return await investigate_incident(incident)
