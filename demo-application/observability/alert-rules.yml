@@ -10,3 +10,37 @@ groups:
         annotations:
           summary: "Inventory metrics endpoint is unavailable"
           description: "Prometheus cannot scrape Inventory."
+
+
+      - alert: HighCheckoutErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{
+              job="checkout",
+              handler="/orders",
+              method="POST",
+              status="5xx"
+            }[2m]))
+            /
+            clamp_min(
+              sum(rate(http_requests_total{
+                job="checkout",
+                handler="/orders",
+                method="POST"
+              }[2m])),
+              0.001
+            )
+          ) > 0.20
+          and
+          sum(increase(http_requests_total{
+            job="checkout",
+            handler="/orders",
+            method="POST"
+          }[2m])) > 10
+        for: 30s
+        labels:
+          service: checkout
+          severity: critical
+        annotations:
+          summary: "Checkout HTTP error rate exceeds 20%"
+          description: "More than 20% of Checkout order requests are failing."
