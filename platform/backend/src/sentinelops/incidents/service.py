@@ -18,7 +18,7 @@ class IncidentService:
         record = IncidentRecord(
                     id=uuid4(),
                     alert_fingerprint=alert.fingerprint,
-                    title=alert.labels.get("title", "No title"),
+                    title=alert.labels.get("alertname", "No title"),
                     service=alert.labels.get("service", "Unknown service"),
                     severity=alert.labels.get("severity", "Unknown severity"),
                     summary=alert.annotations.get("summary", "No summary"),
