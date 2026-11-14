@@ -41,3 +41,22 @@ class PrometheusClient:
                 raise ValueError(f"Prometheus range query failed: {payload}")
 
             return payload["data"]["result"]
+
+    async def metric_names(self) -> list[str]:
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=10.0,
+        ) as client:
+            response = await client.get(
+                "/api/v1/label/__name__/values"
+            )
+            response.raise_for_status()
+
+            payload = response.json()
+
+            if payload["status"] != "success":
+                raise ValueError(
+                    f"Metric discovery failed: {payload}"
+                )
+
+            return payload["data"]
