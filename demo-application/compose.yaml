@@ -16,6 +16,8 @@ services:
 
   checkout:
     build: ./checkout
+    ports:
+      - "127.0.0.1:8002:8000"
     environment:
       INVENTORY_URL: http://inventory:8000
       OTEL_SERVICE_NAME: checkout
@@ -24,6 +26,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_METRICS_EXPORTER: none
       OTEL_LOGS_EXPORTER: none
+      ENABLE_FAILURE_INJECTION: "true"
     depends_on:
       - inventory
 
@@ -91,6 +94,11 @@ services:
         - ./observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
         - ./observability/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
         - prometheus_data:/prometheus
+    networks:
+      default: {}
+      sentinelops-shared: 
+        aliases:
+          - sentinelops-prometheus
 
   alertmanager:
     image: prom/alertmanager:v0.28.1

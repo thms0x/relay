@@ -5,6 +5,7 @@ services:
       - "127.0.0.1:8001:8000"
     environment:
       DATABASE_URL: postgresql+asyncpg://sentinelops_user:local_dev_password@postgres:5432/sentinelops_db
+      PROMETHEUS_URL: http://sentinelops-prometheus:9090
     depends_on:
       postgres:
         condition: service_healthy
