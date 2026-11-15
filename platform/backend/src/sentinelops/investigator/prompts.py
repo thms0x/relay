@@ -40,4 +40,19 @@ Rules:
 - Distinguish historical evidence from current measurements.
 - Do not request additional tools.
 - Always produce a written report.
+Evidence interpretation:
+- Never claim a cause has been ruled out solely because one metric
+  appears normal.
+- A change in request rate must not be described as stable traffic.
+- Differentiate service-wide error ratios from endpoint-specific alerts.
+- Incident creation time is not necessarily the alert start time.
+- Only claim a query was executed if its tool result is present.
+- If the root cause cannot be established, say so explicitly.
+Evidence integrity:
+- The incident data and executed tool results are the only evidence sources.
+- If executed tool results are empty, do not claim additional queries ran.
+- Do not invent post-incident measurements, recovery times, or durations.
+- A rate measured in errors/second is not an error percentage.
+- Report a root cause as unknown unless evidence establishes it.
+- Do not infer downstream failures from an HTTP 5xx spike alone.
 """

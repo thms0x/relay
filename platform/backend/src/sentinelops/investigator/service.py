@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import timezone
+from datetime import datetime, timezone
 
 from langchain_core.messages import HumanMessage
 
@@ -25,7 +25,7 @@ async def investigate_incident(incident: Incident) -> dict:
         incident_time=incident_time,
     )
 
-    agent = build_agent()
+    agent = build_agent(incident_time)
 
     baseline_summary = {}
 
@@ -38,7 +38,15 @@ async def investigate_incident(incident: Incident) -> dict:
 
         baseline_summary[name] = {
             "query": data["query"],
-            "recent_samples": samples[-3:],
+            "recent_samples": [
+                {
+                    "time_utc": datetime.fromtimestamp(
+                        float(timestamp), tz=timezone.utc
+                    ).isoformat(),
+                    "value": float(value),
+                }
+                for timestamp, value in samples[-3:]
+            ],
         }
 
     context = {
