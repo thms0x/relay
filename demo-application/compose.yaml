@@ -72,6 +72,11 @@ services:
     volumes:
       - ./observability/tempo.yaml:/etc/tempo.yaml:ro
       - tempo_data:/var/tempo
+    networks:
+      default:
+      sentinelops-shared:
+        aliases: 
+          - sentinelops-tempo
 
   grafana:
     image: grafana/grafana:latest

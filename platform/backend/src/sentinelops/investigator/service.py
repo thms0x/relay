@@ -9,6 +9,8 @@ from sentinelops.incidents.schemas import Incident
 from sentinelops.investigator.agent import build_agent
 from sentinelops.investigator.evidence import collect_baseline
 from sentinelops.investigator.prometheus import PrometheusClient
+from sentinelops.investigator.tempo import TempoClient
+from sentinelops.investigator.trace_evidence import collect_trace_evidence
 
 
 async def investigate_incident(incident: Incident) -> dict:
@@ -23,7 +25,6 @@ async def investigate_incident(incident: Incident) -> dict:
         try:
             alert_rule = await prometheus.get_alert_rule(alert_name)
         except (httpx.HTTPError, ValueError):
-            # Rule metadata is useful, but shouldn't block an investigation.
             alert_rule = None
 
     # Older incidents may contain naive UTC timestamps.
@@ -60,10 +61,37 @@ async def investigate_incident(incident: Incident) -> dict:
             ],
         }
 
+    tempo = TempoClient(os.environ["TEMPO_URL"])
+
+    trace_time = incident.alert_started_at or incident_time
+
+    if trace_time.tzinfo is None:
+        trace_time = trace_time.replace(tzinfo=timezone.utc)
+
+    try:
+        trace_evidence = await collect_trace_evidence(
+            tempo=tempo,
+            service=incident.service,
+            incident_time=trace_time,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        trace_evidence = {
+            "status": "unavailable",
+            "error_type": type(exc).__name__,
+        }
+
+    print(
+        "Trace evidence:",
+        len(trace_evidence.get("traces", [])),
+        "traces",
+        flush=True,
+    )
+
     context = {
         "incident": incident.model_dump(mode="json"),
         "baseline_evidence": baseline_summary,
         "alert_rule": alert_rule,
+        "trace_evidence": trace_evidence
 
     }
 
