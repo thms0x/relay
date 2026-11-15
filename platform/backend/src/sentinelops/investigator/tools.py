@@ -1,5 +1,6 @@
 import re
 import json
+from datetime import datetime, timedelta, timezone
 
 from langchain_core.tools import tool
 
@@ -42,3 +43,50 @@ async def query_prometheus(expression: str) -> str:
     result = await get_prometheus().instant_query(expression)
 
     return json.dumps(result[:20])
+
+def make_incident_query_tool(incident_time: datetime):
+    incident_time = incident_time.astimezone(timezone.utc)
+
+    start = incident_time - timedelta(minutes=5)
+    end = incident_time + timedelta(minutes=5)
+
+    @tool
+    async def query_incident_metrics(expression: str) -> str:
+        """Execute a historical PromQL range query around the incident.
+        Use this for additional incident evidence, not current metrics.
+        The time window is provided automatically.
+        """
+        if len(expression) > 500:
+            return json.dumps({"error": "Query too long"})
+
+        results = await get_prometheus().range_query(
+            expression=expression,
+            start=start,
+            end=end,
+            step="30s",
+        )
+
+        series = []
+
+        for item in results[:10]:
+            series.append({
+                "metric": item["metric"],
+                "samples": [
+                    {
+                        "time_utc": datetime.fromtimestamp(
+                            float(timestamp), tz=timezone.utc
+                        ).isoformat(),
+                        "value": value,
+                    }
+                    for timestamp, value in item["values"][:25]
+                ],
+            })
+
+        return json.dumps({
+            "query": expression,
+            "window_start": start.isoformat(),
+            "window_end": end.isoformat(),
+            "series": series,
+        })
+
+    return query_incident_metrics
