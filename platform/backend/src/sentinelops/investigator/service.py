@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime, timezone
+import httpx
 
 from langchain_core.messages import HumanMessage
 
@@ -14,6 +15,16 @@ async def investigate_incident(incident: Incident) -> dict:
     prometheus = PrometheusClient(os.environ["PROMETHEUS_URL"])
 
     incident_time = incident.created_at
+
+    alert_name = (incident.alert_labels or {}).get("alertname")
+    alert_rule = None
+
+    if alert_name:
+        try:
+            alert_rule = await prometheus.get_alert_rule(alert_name)
+        except (httpx.HTTPError, ValueError):
+            # Rule metadata is useful, but shouldn't block an investigation.
+            alert_rule = None
 
     # Older incidents may contain naive UTC timestamps.
     if incident_time.tzinfo is None:
@@ -52,6 +63,8 @@ async def investigate_incident(incident: Incident) -> dict:
     context = {
         "incident": incident.model_dump(mode="json"),
         "baseline_evidence": baseline_summary,
+        "alert_rule": alert_rule,
+
     }
 
     result = await agent.ainvoke(

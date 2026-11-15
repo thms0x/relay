@@ -102,3 +102,37 @@ class PrometheusClient:
                 raise ValueError(f"Label discovery failed: {payload}")
 
             return payload["data"]
+
+    async def get_alert_rule(self, alert_name: str) -> dict | None:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                f"{self.base_url.rstrip('/')}/api/v1/rules",
+                params={
+                    "type": "alert",
+                    "rule_name[]": alert_name,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+
+        if payload.get("status") != "success":
+            raise ValueError("Prometheus rule lookup failed")
+
+        matches = []
+
+        for group in payload["data"]["groups"]:
+            for rule in group["rules"]:
+                if (
+                    rule.get("type") == "alerting"
+                    and rule.get("name") == alert_name
+                ):
+                    matches.append({
+                        "name": rule["name"],
+                        "expression": rule["query"],
+                        "labels": rule.get("labels", {}),
+                        "for_seconds": rule.get("duration"),
+                        "group": group["name"],
+                    })
+
+        # Don't guess if multiple rules have the same name.
+        return matches[0] if len(matches) == 1 else None

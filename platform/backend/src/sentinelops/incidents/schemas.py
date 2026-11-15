@@ -6,16 +6,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 # one alert
-class AltertManagerAltert(BaseModel):
+class AltertManagerAlert(BaseModel):
     status: str
     fingerprint: str
     labels: dict[str, str]
     annotations: dict[str, str] = Field(default_factory=dict)
+    startsAt: datetime
 
 # outer webhook, multiple alerts
 class AlertManagerWebhook(BaseModel):
     status: str
-    alerts: list[AltertManagerAltert]
+    alerts: list[AltertManagerAlert]
 
 class Incident(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -28,4 +29,7 @@ class Incident(BaseModel):
     summary: str
     status: str
     created_at: datetime
+    alert_started_at: datetime | None = None
+    alert_labels: dict[str, str] | None = None
+    alert_annotations: dict[str, str] | None = None
     

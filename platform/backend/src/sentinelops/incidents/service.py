@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sentinelops.incidents.schemas import AltertManagerAltert, Incident
+from sentinelops.incidents.schemas import AltertManagerAlert, Incident
 from sentinelops.incidents.repository import IncidentRepository
 from sentinelops.models import IncidentRecord
 
@@ -9,7 +9,7 @@ class IncidentService:
     def __init__(self, repository: IncidentRepository):
         self.repository = repository
 
-    async def get_or_create_incident(self, alert: AltertManagerAltert) -> tuple[Incident, bool]:
+    async def get_or_create_incident(self, alert: AltertManagerAlert) -> tuple[Incident, bool]:
         existing = await self.repository.get_active_by_fingerprint(alert.fingerprint)
 
         if existing != None:
@@ -23,7 +23,10 @@ class IncidentService:
                     severity=alert.labels.get("severity", "Unknown severity"),
                     summary=alert.annotations.get("summary", "No summary"),
                     status="open",
-                    created_at=datetime.now(timezone.utc)
+                    created_at=datetime.now(timezone.utc),
+                    alert_started_at=alert.startsAt,
+                    alert_labels=alert.labels,
+                    alert_annotations=alert.annotations,
                 )
 
         saved = await self.repository.insert_if_absent(record)

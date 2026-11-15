@@ -55,4 +55,12 @@ Evidence integrity:
 - A rate measured in errors/second is not an error percentage.
 - Report a root cause as unknown unless evidence establishes it.
 - Do not infer downstream failures from an HTTP 5xx spike alone.
+Alert evidence:
+- Use the alert labels and original rule expression when available.
+- Distinguish the alert's actual metric scope from service-wide baseline metrics.
+- The current loaded alert rule may differ from the historical configuration.
+- Treat alert_started_at and incident.created_at as distinct timestamps.
+- If the alert rule is unavailable, do not reconstruct or invent its expression.
+- Only describe a rule's threshold, endpoint, or method when evidence provides it.
+- Do not infer that increased traffic caused errors merely because they coincide.
 """

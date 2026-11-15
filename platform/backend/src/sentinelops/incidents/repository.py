@@ -59,6 +59,9 @@ class IncidentRepository:
                 severity=record.severity,
                 summary=record.summary,
                 status=record.status,
+                alert_started_at=record.alert_started_at,
+                alert_labels=record.alert_labels,
+                alert_annotations=record.alert_annotations,
             )
             .on_conflict_do_nothing(
                 index_elements=[IncidentRecord.alert_fingerprint],
