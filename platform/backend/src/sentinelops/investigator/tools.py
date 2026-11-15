@@ -1,10 +1,12 @@
 import re
 import json
+import httpx
 from datetime import datetime, timedelta, timezone
 
 from langchain_core.tools import tool
 
 from sentinelops.investigator.prometheus import PrometheusClient
+from sentinelops.investigator.tempo import TempoClient
 
 def get_prometheus() -> PrometheusClient:
     import os
@@ -90,3 +92,160 @@ def make_incident_query_tool(incident_time: datetime):
         })
 
     return query_incident_metrics
+
+
+def make_tempo_tools(tempo: TempoClient, incident_time: datetime):
+    if incident_time.tzinfo is None:
+        raise ValueError("Incident time must be timezone-aware")
+
+    anchor = incident_time.astimezone(timezone.utc)
+    start = anchor - timedelta(minutes=5)
+    end = anchor + timedelta(minutes=5)
+
+    # Private to this investigation; prevents arbitrary trace-ID lookups.
+    allowed_trace_ids: set[str] = set()
+
+    def attributes_as_dict(items: list[dict]) -> dict:
+        return {
+            item["key"]: next(iter(item.get("value", {}).values()), None)
+            for item in items
+        }
+
+    @tool
+    async def search_incident_traces(traceql: str) -> str:
+        """Search Tempo using TraceQL during the incident window.
+
+        Use this to find failed requests, slow spans, and relevant
+        service operations. Returns trace IDs for further inspection.
+        """
+        if not traceql.strip() or len(traceql) > 500:
+            return json.dumps({"error": "Invalid TraceQL expression"})
+
+        try:
+            results = await tempo.search_traceql(
+                expression=traceql,
+                start=start,
+                end=end,
+                limit=5,
+            )
+        except httpx.HTTPError as exc:
+            return json.dumps({
+                "error": "Tempo search failed",
+                "error_type": type(exc).__name__,
+            })
+
+        traces = []
+
+        for item in results[:5]:
+            trace_id = item.get("traceID")
+            if not trace_id:
+                continue
+
+            allowed_trace_ids.add(trace_id.lower())
+
+            traces.append({
+                "trace_id": trace_id,
+                "root_service": item.get("rootServiceName"),
+                "root_name": item.get("rootTraceName"),
+                "duration_ms": item.get("durationMs"),
+            })
+
+        return json.dumps({
+            "query": traceql,
+            "window_start": start.isoformat(),
+            "window_end": end.isoformat(),
+            "traces": traces,
+        })
+
+    @tool
+    async def inspect_incident_trace(trace_id: str) -> str:
+        """Inspect an actual distributed trace found by search_incident_traces.
+
+        Returns service names, operations, HTTP statuses, durations,
+        parent span IDs, and recorded exceptions.
+        """
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", trace_id):
+            return json.dumps({"error": "Invalid trace ID"})
+
+        if trace_id.lower() not in allowed_trace_ids:
+            return json.dumps({
+                "error": "Search for this trace before inspecting it"
+            })
+
+        try:
+            trace = await tempo.get_trace(trace_id)
+        except httpx.HTTPError as exc:
+            return json.dumps({
+                "error": "Trace retrieval failed",
+                "error_type": type(exc).__name__,
+            })
+
+        spans = []
+
+        for resource_span in trace.get("resourceSpans", []):
+            resource_attrs = attributes_as_dict(
+                resource_span.get("resource", {}).get("attributes", [])
+            )
+            service = resource_attrs.get("service.name")
+
+            for scope in resource_span.get("scopeSpans", []):
+                for span in scope.get("spans", []):
+                    name = span.get("name", "")
+
+                    if name.endswith((" http send", " http receive")):
+                        continue
+
+                    attrs = attributes_as_dict(
+                        span.get("attributes", [])
+                    )
+
+                    start_ns = int(span.get("startTimeUnixNano", 0))
+                    end_ns = int(span.get("endTimeUnixNano", 0))
+
+                    duration_ms = (
+                        round((end_ns - start_ns) / 1_000_000, 2)
+                        if start_ns and end_ns
+                        else None
+                    )
+
+                    exceptions = []
+
+                    for event in span.get("events", []):
+                        if event.get("name") == "exception":
+                            event_attrs = attributes_as_dict(
+                                event.get("attributes", [])
+                            )
+                            exceptions.append({
+                                "type": event_attrs.get("exception.type"),
+                                "message": str(
+                                    event_attrs.get("exception.message", "")
+                                )[:160],
+                            })
+
+                    spans.append({
+                        "service": service,
+                        "name": name,
+                        "span_id": span.get("spanId"),
+                        "parent_span_id": span.get("parentSpanId"),
+                        "duration_ms": duration_ms,
+                        "http_status": (
+                            attrs.get("http.status_code")
+                            or attrs.get("http.response.status_code")
+                        ),
+                        "method": (
+                            attrs.get("http.method")
+                            or attrs.get("http.request.method")
+                        ),
+                        "route": attrs.get("http.route"),
+                        "span_status": span.get("status", {}),
+                        "exceptions": exceptions[:3],
+                    })
+
+        return json.dumps({
+            "trace_id": trace_id,
+            "total_spans": len(spans),
+            "truncated": len(spans) > 25,
+            "spans": spans[:25],
+        })
+
+    return [search_incident_traces, inspect_incident_trace]
