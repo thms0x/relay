@@ -13,6 +13,7 @@ class TempoClient:
         service: str,
         start: datetime,
         end: datetime,
+        limit: int = 10,
     ) -> list[dict]:
         query = f"{{ resource.service.name = {json.dumps(service)} }}"
 
@@ -23,7 +24,7 @@ class TempoClient:
                     "q": query,
                     "start": int(start.timestamp()),
                     "end": int(end.timestamp()),
-                    "limit": 10,
+                    "limit": limit,
                 },
             )
             response.raise_for_status()
@@ -46,7 +47,8 @@ class TempoClient:
     ) -> list[dict]:
         query = (
             f"{{ resource.service.name = {json.dumps(service)} "
-            "&& span.http.status_code >= 500 }"
+            "&& (span.http.status_code >= 400 "
+            "|| span.http.response.status_code >= 400 || status = error) }"
         )
 
         async with httpx.AsyncClient(timeout=20.0) as client:

@@ -66,6 +66,12 @@ The old `/incidents` API and synchronous `/incidents/{id}/investigate` endpoint 
 
 Webhook validation retains the occurrence fix: only `firing`/`resolved` statuses, timezone-aware timestamps, and database-compatible field lengths are accepted. Resolved alerts require a real end at or after their start; Alertmanager's zero end means unknown for firing alerts. Invalid batches return 422 before writes. Alert fields use `fingerprint`, `started_at`, `ended_at`, `labels`, and `annotations`.
 
+### Trace collection
+
+Baseline trace collection first searches spans for the selected service with HTTP 4xx/5xx responses or OpenTelemetry error status, supporting both `http.status_code` and `http.response.status_code`. When that search succeeds with no matches, it performs a bounded general trace search for the same service and observation window. Both searches and retrieved traces are saved as evidence. Failed searches remain unavailable evidence rather than triggering an unlabelled fallback.
+
+The agent receives the search scope (`error_traces` or `service_traces`), sampled error-match count, sampled match count, and search limit. Counts are returned samples rather than total traffic. General samples can include successful requests; HTTP 4xx responses do not by themselves establish a server outage. Trace retrieval remains capped at three traces per service and 25 summarized spans per trace. The agent can still perform targeted TraceQL searches through its existing tools.
+
 ### Worker operation
 
 Compose starts `worker` from the same image as the API, using the same runtime model/telemetry configuration. Outside Compose, run `python -m relay.investigator.worker` alongside the API. Each worker processes one job at a time; additional workers safely share the queue. Workers heartbeat every 15 seconds. When a worker claims work, it marks runs with heartbeats older than 90 seconds failed with `worker_interrupted`. Graceful shutdown also marks an in-flight run interrupted. Worker tokens fence late results from expired owners. Interrupted runs retain evidence and require an explicit rerun; model calls are not automatically replayed.

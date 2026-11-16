@@ -30,10 +30,31 @@ async def collect_trace_evidence(
         ),
     )
 
+    error_matches = len(matches)
+    search_scope = "error_traces"
+    if not matches:
+        search_scope = "service_traces"
+        matches = await store.capture(
+            "tempo",
+            "search_traces",
+            {
+                "service": service,
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "limit": 5,
+            },
+            lambda: tempo.search_traces(service=service, start=start, end=end, limit=5),
+        )
+
     evidence = {
+        "service": service,
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
+        "search_scope": search_scope,
+        "error_filter": "HTTP 4xx/5xx or span error status",
+        "matching_error_traces": error_matches,
         "matching_traces": len(matches),
+        "search_limit": 5,
         "traces": [],
     }
 
@@ -97,8 +118,13 @@ async def collect_trace_evidence(
                             "span_id": span.get("spanId"),
                             "parent_span_id": span.get("parentSpanId"),
                             "duration_ms": duration_ms,
-                            "http_status": attrs.get("http.status_code"),
-                            "method": attrs.get("http.method"),
+                            "http_status": attrs.get(
+                                "http.response.status_code",
+                                attrs.get("http.status_code"),
+                            ),
+                            "method": attrs.get(
+                                "http.request.method", attrs.get("http.method")
+                            ),
                             "route": attrs.get("http.route"),
                             "status": span.get("status", {}),
                             "exceptions": exceptions,
