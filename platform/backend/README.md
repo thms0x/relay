@@ -22,21 +22,4 @@ The API runs as the dedicated `sentinelops` user (`10001:10001`). Application co
 
 The backend Dockerfile pins Python to an explicit patch version/Debian variant and uv to an explicit release, both with immutable registry manifest digests. Python dependencies use `uv sync --locked`; automatic Python downloads are disabled so the pinned interpreter is used. Build caches are not retained in the image.
 
-To update a pin, pull the intended release, inspect its registry digest and reported version, update the tag **and** digest together, and run the Docker regression tests below. Keep `uv.lock` changes explicit if updating Python dependencies. Digest pins require deliberate updates to receive upstream security fixes; they do not claim the complete image is bit-for-bit reproducible.
-
-## Docker regression tests
-
-The tests use Python's standard library and an accessible Docker daemon. They build in a temporary context containing application inputs and **synthetic** `.env`, credential, cache, and `.venv` markers. They never copy the real local `.env` or host virtual environment. Test images and containers are removed afterward.
-
-```sh
-cd platform/backend
-SENTINELOPS_DOCKER_TESTS=1 python -m unittest discover -s tests -v
-```
-
-The checks verify:
-
-- Docker context filtering excludes local files while retaining safe example configuration.
-- Every saved image layer (including compressed layers and files hidden by later layers) and image metadata is free of the synthetic secret value.
-- The image uses UID/GID 10001, imports the application, reads runtime-injected configuration, has a writable home and read-only application directory, and starts the normal Uvicorn command with a healthy `/health` endpoint.
-
-No live model credentials, database, model requests, or existing running services are needed. Without `SENTINELOPS_DOCKER_TESTS=1`, these Docker integration tests are explicitly skipped.
+To update a pin, pull the intended release, inspect its registry digest and reported version, and update the tag **and** digest together. Verify the build using an isolated context with harmless sentinel files, inspect the image layers for those values, and confirm non-root API startup and a healthy `/health` endpoint. Keep `uv.lock` changes explicit if updating Python dependencies. Digest pins require deliberate updates to receive upstream security fixes; they do not claim the complete image is bit-for-bit reproducible.
