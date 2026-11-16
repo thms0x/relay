@@ -1,7 +1,7 @@
 import { AlertCircle, Box, Check, CheckCircle2, Copy, LoaderCircle, SearchX } from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { displayValue, fullDate } from '../lib/incidents'
+import { displayValue, fullDate } from '../lib/alerts'
 
 export function Badge({
   value,
@@ -12,7 +12,14 @@ export function Badge({
 }) {
   const tone =
     kind === 'status'
-      ? { open: 'amber', resolved: 'green' }[value] || 'neutral'
+      ? {
+          firing: 'amber',
+          resolved: 'green',
+          queued: 'blue',
+          running: 'amber',
+          completed: 'green',
+          failed: 'red',
+        }[value] || 'neutral'
       : kind === 'severity'
         ? {
             critical: 'red',
@@ -41,7 +48,7 @@ export function Timestamp({ value }: { value?: string | null }) {
   return value ? <time dateTime={value}>{fullDate(value)}</time> : <span>Not provided</span>
 }
 
-export function LoadingState({ label = 'Loading incidents…' }: { label?: string }) {
+export function LoadingState({ label = 'Loading alerts…' }: { label?: string }) {
   return (
     <div className="loading-state" role="status">
       <LoaderCircle size={22} className="animate-spin" />

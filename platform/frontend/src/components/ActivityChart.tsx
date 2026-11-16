@@ -1,18 +1,18 @@
 import { ChartNoAxesColumnIncreasing } from 'lucide-react'
-import type { Incident } from '../api/types'
-import { activityBins, formatDate, fullDate } from '../lib/incidents'
-import type { Period } from '../lib/incidents'
+import type { Alert } from '../api/types'
+import { activityBins, formatDate, fullDate } from '../lib/alerts'
+import type { Period } from '../lib/alerts'
 
 export function ActivityChart({
-  incidents,
+  alerts,
   period,
   now,
 }: {
-  incidents: Incident[]
+  alerts: Alert[]
   period: Period
   now: number
 }) {
-  const bins = activityBins(incidents, period, now)
+  const bins = activityBins(alerts, period, now)
   const max = Math.max(1, ...bins.map((bin) => bin.count))
   const lastActive = bins.findLastIndex((bin) => bin.count > 0)
   const shortRange = bins.at(-1)!.end - bins[0].start <= 86_400_000
@@ -28,22 +28,22 @@ export function ActivityChart({
       <div className="activity-heading">
         <h2 id="activity-title">
           <ChartNoAxesColumnIncreasing size={15} />
-          Incident activity
+          Alert activity
         </h2>
         <span>
           <span className="legend-dot" />
-          Incidents created
+          Alerts created
         </span>
       </div>
       <figure
-        aria-label={`${incidents.length} incidents across ${bins.length} equal time intervals. Peak: ${max === 1 && !incidents.length ? 0 : max} per interval.`}
+        aria-label={`${alerts.length} alerts across ${bins.length} equal time intervals. Peak: ${max === 1 && !alerts.length ? 0 : max} per interval.`}
       >
         <div className="histogram" aria-hidden="true">
           {bins.map((bin, i) => (
             <div
               className="bar-track"
               key={bin.start}
-              title={`${fullDate(bin.start)} – ${fullDate(bin.end)}: ${bin.count} incident${bin.count === 1 ? '' : 's'}`}
+              title={`${fullDate(bin.start)} – ${fullDate(bin.end)}: ${bin.count} alert${bin.count === 1 ? '' : 's'}`}
             >
               <span
                 className={`bar ${i === lastActive ? 'bar-latest' : ''}`}
@@ -64,14 +64,14 @@ export function ActivityChart({
         <div className="table-scroll">
           <table>
             <caption className="sr-only">
-              Incident activity by creation time; intervals include their start and exclude their
-              end, except the final interval.
+              Alert activity by creation time; intervals include their start and exclude their end,
+              except the final interval.
             </caption>
             <thead>
               <tr>
                 <th>Interval start (UTC)</th>
                 <th>Interval end (UTC)</th>
-                <th>Incidents</th>
+                <th>Alerts</th>
               </tr>
             </thead>
             <tbody>

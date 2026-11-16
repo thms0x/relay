@@ -5,7 +5,7 @@ interface Resource<T> {
   error?: unknown
   loading: boolean
 }
-export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
+export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, refreshKey?: string) {
   const [state, setState] = useState<Resource<T>>({ loading: true })
   const [version, setVersion] = useState(0)
   useEffect(() => {
@@ -20,7 +20,7 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
       },
     )
     return () => controller.abort()
-  }, [load, version])
+  }, [load, version, refreshKey])
   const reload = useCallback(() => setVersion((value) => value + 1), [])
   return { ...state, reload }
 }

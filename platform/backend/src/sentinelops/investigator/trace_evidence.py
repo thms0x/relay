@@ -1,28 +1,33 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sentinelops.investigator.tempo import TempoClient
 
 
 def extract_attributes(attributes: list[dict]) -> dict:
     return {
-        item["key"]: next(iter(item["value"].values()), None)
-        for item in attributes
+        item["key"]: next(iter(item["value"].values()), None) for item in attributes
     }
 
 
 async def collect_trace_evidence(
     tempo: TempoClient,
     service: str,
-    incident_time: datetime,
+    start: datetime,
+    end: datetime,
+    store,
 ) -> dict:
-    start = incident_time - timedelta(minutes=5)
-    end = incident_time + timedelta(minutes=5)
-
-    matches = await tempo.search_error_traces(
-        service=service,
-        start=start,
-        end=end,
-        limit=5,
+    matches = await store.capture(
+        "tempo",
+        "search_error_traces",
+        {
+            "service": service,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "limit": 5,
+        },
+        lambda: tempo.search_error_traces(
+            service=service, start=start, end=end, limit=5
+        ),
     )
 
     evidence = {
@@ -34,7 +39,12 @@ async def collect_trace_evidence(
 
     for match in matches[:3]:
         trace_id = match["traceID"]
-        trace = await tempo.get_trace(trace_id)
+        trace = await store.capture(
+            "tempo",
+            "get_trace",
+            {"trace_id": trace_id},
+            lambda: tempo.get_trace(trace_id),
+        )
 
         spans = []
 
@@ -53,9 +63,7 @@ async def collect_trace_evidence(
                     if name.endswith((" http send", " http receive")):
                         continue
 
-                    attrs = extract_attributes(
-                        span.get("attributes", [])
-                    )
+                    attrs = extract_attributes(span.get("attributes", []))
 
                     start_ns = int(span.get("startTimeUnixNano", 0))
                     end_ns = int(span.get("endTimeUnixNano", 0))
@@ -73,29 +81,35 @@ async def collect_trace_evidence(
                             event_attrs = extract_attributes(
                                 event.get("attributes", [])
                             )
-                            exceptions.append({
-                                "type": event_attrs.get("exception.type"),
-                                "message": str(
-                                    event_attrs.get("exception.message", "")
-                                )[:200],
-                            })
+                            exceptions.append(
+                                {
+                                    "type": event_attrs.get("exception.type"),
+                                    "message": str(
+                                        event_attrs.get("exception.message", "")
+                                    )[:200],
+                                }
+                            )
 
-                    spans.append({
-                        "service": span_service,
-                        "name": name,
-                        "span_id": span.get("spanId"),
-                        "parent_span_id": span.get("parentSpanId"),
-                        "duration_ms": duration_ms,
-                        "http_status": attrs.get("http.status_code"),
-                        "method": attrs.get("http.method"),
-                        "route": attrs.get("http.route"),
-                        "status": span.get("status", {}),
-                        "exceptions": exceptions,
-                    })
+                    spans.append(
+                        {
+                            "service": span_service,
+                            "name": name,
+                            "span_id": span.get("spanId"),
+                            "parent_span_id": span.get("parentSpanId"),
+                            "duration_ms": duration_ms,
+                            "http_status": attrs.get("http.status_code"),
+                            "method": attrs.get("http.method"),
+                            "route": attrs.get("http.route"),
+                            "status": span.get("status", {}),
+                            "exceptions": exceptions,
+                        }
+                    )
 
-        evidence["traces"].append({
-            "trace_id": trace_id,
-            "spans": spans[:25],
-        })
+        evidence["traces"].append(
+            {
+                "trace_id": trace_id,
+                "spans": spans[:25],
+            }
+        )
 
     return evidence

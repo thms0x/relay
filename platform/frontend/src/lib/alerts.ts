@@ -1,4 +1,4 @@
-import type { Incident } from '../api/types.ts'
+import type { Alert } from '../api/types.ts'
 
 export const periods = {
   all: 'All time',
@@ -48,40 +48,36 @@ export const timeOnly = (value: string) =>
 export const displayValue = (value: string) =>
   value ? value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ') : 'Unknown'
 
-export function filterIncidents(incidents: Incident[], filters: Filters, now: number): Incident[] {
+export function filterAlerts(alerts: Alert[], filters: Filters, now: number): Alert[] {
   const cutoff = filters.period === 'all' ? -Infinity : now - Number(filters.period) * 86_400_000
   const query = filters.search.trim().toLowerCase()
-  return incidents
+  return alerts
     .filter(
-      (incident) =>
-        (!filters.status || incident.status === filters.status) &&
-        (!filters.severity || incident.severity === filters.severity) &&
-        (!filters.service || incident.service === filters.service) &&
+      (alert) =>
+        (!filters.status || alert.status === filters.status) &&
+        (!filters.severity || alert.severity === filters.severity) &&
+        (!filters.service || alert.service === filters.service) &&
         (filters.period === 'all' ||
-          (timestamp(incident.created_at) >= cutoff && timestamp(incident.created_at) <= now)) &&
+          (timestamp(alert.created_at) >= cutoff && timestamp(alert.created_at) <= now)) &&
         (!query ||
-          [
-            incident.title,
-            incident.summary,
-            incident.service,
-            incident.id,
-            incident.alert_fingerprint,
-          ].some((value) => value.toLowerCase().includes(query))),
+          [alert.title, alert.summary, alert.service, alert.id, alert.fingerprint].some((value) =>
+            value.toLowerCase().includes(query),
+          )),
     )
     .sort((a, b) => timestamp(b.created_at) - timestamp(a.created_at))
 }
 
-export function groupIncidents(incidents: Incident[]): [string, Incident[]][] {
-  const groups = new Map<string, Incident[]>()
-  for (const incident of incidents) {
-    const day = formatDate(incident.created_at, { weekday: 'short' })
-    groups.set(day, [...(groups.get(day) || []), incident])
+export function groupAlerts(alerts: Alert[]): [string, Alert[]][] {
+  const groups = new Map<string, Alert[]>()
+  for (const alert of alerts) {
+    const day = formatDate(alert.created_at, { weekday: 'short' })
+    groups.set(day, [...(groups.get(day) || []), alert])
   }
   return [...groups.entries()]
 }
 
-export function activityBins(incidents: Incident[], period: Period, now: number, count = 48) {
-  const times = incidents.map((item) => timestamp(item.created_at)).filter(Number.isFinite)
+export function activityBins(alerts: Alert[], period: Period, now: number, count = 48) {
+  const times = alerts.map((item) => timestamp(item.created_at)).filter(Number.isFinite)
   const end = period === 'all' ? times.reduce((max, time) => Math.max(max, time), now) : now
   const start =
     period === 'all'

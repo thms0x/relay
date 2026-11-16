@@ -11,7 +11,7 @@ cd platform/frontend
 docker compose up --build -d
 ```
 
-Open <http://localhost:8080>. No host Node.js installation is required. The multi-stage Dockerfile installs locked dependencies and builds with Node.js 24, then copies only the production assets into an Nginx runtime. Nginx serves the SPA and proxies `/api/*` to FastAPI without the `/api` prefix. This supports direct detail-page URLs and synchronous investigations with a 300-second upstream read timeout. Backend errors are passed through, and investigation POSTs are not retried automatically.
+Open <http://localhost:8080>. No host Node.js installation is required. The multi-stage Dockerfile installs locked dependencies and builds with Node.js 24, then copies only the production assets into an Nginx runtime. Nginx serves the SPA and proxies `/api/*` to FastAPI without the `/api` prefix. This supports direct detail-page URLs and queued investigations. The existing 300-second upstream timeout remains compatible with other requests. Backend errors are passed through, and investigation POSTs are not retried automatically.
 
 The shared network must already exist, as required by the backend and demo Compose files. For first-time setup, create it once with `docker network create sentinelops-shared`. The frontend can start while the backend is unavailable; API requests then return a gateway error until it is reachable. Docker DNS is refreshed when the backend container is recreated. The container health check at `/healthz` checks the frontend server independently of backend availability.
 
@@ -50,30 +50,17 @@ Open the local URL printed by Vite. The default `/api` proxy forwards to `http:/
 
 Never put credentials or model API keys in `VITE_` variables; they are public. Restart Vite after changing environment variables.
 
-## Features
+## Features and API
 
-- Date-grouped incident list with search and status, severity, service, and rolling time filters. Filters survive detail navigation through the URL. Rows render in batches of 50; filtering and aggregates use the entire returned list.
-- Total, open, resolved, and affected-service counts; 48 equal-width histogram intervals based on incident creation time. Counts, chart, and list share the same filters. All-time is the initial view so historical incidents remain visible.
-- Incident detail with original labels, annotations, alert fingerprint, service, severity, and status. Alert start and incident creation are distinct and displayed in UTC. Legacy naive timestamps are interpreted as UTC, matching the investigator.
-- A synchronous investigation action, duplicate-submit prevention, pending indicators, error recovery, and reports retained across client-side navigation. Existing reports remain visible when a rerun fails.
-- Safe Markdown rendering with headings, tables, code blocks, lists, and quotes; copy/download actions; expandable baseline Prometheus queries and samples. Raw HTML and external images are disabled.
-- Responsive layouts, keyboard tab navigation, visible focus, skip link, reduced-motion support, accessible states, and a text/table alternative to the activity chart.
+- **Alerts**: date-grouped alert occurrences with search/filtering, firing/resolved counts, an activity chart, original metadata, and delivery history. Legacy `/incidents` browser URLs redirect to `/alerts`.
+- **Investigations**: persistent cases created from one or more selected alerts, with an editable shared UTC observation window of at most 24 hours. Alerts can be reused across cases. Selecting an alert starts with its start time plus/minus five minutes; legacy unknown starts use receipt time.
+- **Run history**: queued/running/completed/failed agent runs, saved reports, model usage, baseline metrics, trace/rule responses, and individual tool evidence. Older runs remain selectable after reruns. Alert resolution is independent of run completion.
+- Background jobs continue after navigation or browser closure. Polling restores progress from PostgreSQL after reload; report and evidence reads are separate. Failed runs retain previously collected evidence.
+- Safe Markdown rendering, copy/download actions, expandable queries/samples and evidence records, responsive layouts, keyboard navigation, visible focus, and accessible loading/error states.
 
-## API contracts and limits
+`src/api/types.ts` mirrors the alert and investigation backend schemas. Reads use `/alerts`, `/alerts/{id}/events`, `/investigations`, `/investigations/{id}`, and nested `/runs/{run_id}` and `/evidence` resources. Creating a case posts `{alert_ids, title?, window_start, window_end}` to `/investigations`; rerunning posts to `/investigations/{id}/runs`. Both return HTTP 202 and require a UUID `Idempotency-Key`. The form retains its key when retrying the same submission. HTTP 409 indicates an active run or a conflicting request key. The old incident API is removed; update the frontend/backend together.
 
-`src/api/types.ts` mirrors `platform/backend/src/sentinelops/incidents/schemas.py`, `investigator/service.py`, and `investigator/evidence.py`.
-
-| Request                            | Response used by the frontend                                                        |
-| ---------------------------------- | ------------------------------------------------------------------------------------ |
-| `GET /incidents`                   | `Incident[]`; no server pagination or filter parameters.                             |
-| `GET /incidents/{id}`              | `Incident`, including optional alert start, labels, and annotations.                 |
-| `POST /incidents/{id}/investigate` | `{ incident_id, service, analysis, baseline }`; returns only when analysis finishes. |
-
-The frontend preserves arbitrary status and severity strings. The backend currently creates `open` incidents and changes them to `resolved` on resolution. An investigation does not change incident status. There are no invented triage states, average investigation times, job endpoints, or investigation histories.
-
-Reports are held in memory for the current tab session and can be downloaded as Markdown. The backend does not persist them, expose progress, or offer cancellation. Navigation within the app keeps the request alive; a browser reload/close loses the response and prompts while a request is pending. A network/proxy failure may leave the server running, so POSTs are never automatically retried. An explicit retry starts another analysis.
-
-The investigator uses alert rules and traces internally but the current response does **not** expose them as structured fields. The frontend displays those details only if they occur in the returned analysis or original metadata; it does not reconstruct rule expressions, invent trace IDs, or synthesize findings. The report's own headings determine its sections. Baseline samples retain the raw Prometheus values, including special values, without assuming units or converting values to percentages.
+There is no browser-memory report store or requirement to keep a tab open. The server worker must be running to process queued jobs. Cancellation and editing case membership/windows are outside this version. List endpoints return summaries without report/evidence bodies; filtering still uses the returned alert list.
 
 ## Validation
 
@@ -86,7 +73,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The deterministic browser suite intercepts the actual API paths with contract-shaped fixtures. It exercises desktop/mobile filtering, detail navigation, pending requests across routes, duplicate submissions, report download, Markdown safety, raw evidence, null metadata, errors/retries, and keyboard navigation. Axe checks both principal screens for WCAG A/AA issues. Screenshots and failure traces are written to ignored `test-results/`.
+The deterministic browser suite mocks API contracts and covers desktop/mobile alert filtering, selection, shared-window validation, idempotent submission retries, polling, reload persistence, reruns, partial failures, saved evidence, report download, legacy redirects, and error states. Axe checks the saved report screen. Screenshots and failure traces are written to ignored `test-results/`.
 
 An optional live browser test reads the running backend and invokes **one real investigation** (which may incur model usage):
 
@@ -100,7 +87,7 @@ Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium executable, or 
 
 `npm run build` produces `dist/`. `npm run preview` serves that build locally with the same API proxy; Vite preview is for local verification, not production hosting.
 
-The Docker deployment above includes the production server and proxy. For other static hosting, serve the built files behind a same-origin reverse proxy that forwards `/api/*` to FastAPI **without** the `/api` prefix and falls back to `index.html` for client routes such as `/incidents/{id}`. The Vite proxy is not bundled into `dist/`. Allow long responses on the investigation route; a five-minute upstream read timeout is a reasonable initial deployment setting and should match actual analysis durations. Apply access controls at the existing API/deployment boundary.
+The Docker deployment above includes the production server and proxy. For other static hosting, serve the built files behind a same-origin reverse proxy that forwards `/api/*` to FastAPI **without** the `/api` prefix and falls back to `index.html` for client routes such as `/investigations/{id}`. The Vite proxy is not bundled into `dist/`. Investigation POSTs enqueue work immediately; the UI reads progress and saved results independently. Apply access controls at the existing API/deployment boundary.
 
 Example location blocks inside an existing Nginx server (adjust the static root and upstream for your deployment):
 
@@ -123,10 +110,9 @@ location / {
 ```text
 src/api/           Backend types and HTTP client
 src/components/    Shared layout, UI states, chart, report, and metric evidence
-src/hooks/         Abortable read requests
-src/lib/           Filtering, UTC formatting, grouping, and histogram calculations
-src/pages/         Investigations overview and incident detail
-src/state/         In-memory investigation requests and results
+src/hooks/         Abortable reads and background-progress polling
+src/lib/           Filtering, UTC formatting, windows, and evidence adapters
+src/pages/         Alerts, case creation, saved investigations, and run detail
 src/styles.css     Design tokens, components, Markdown, and responsive styling
 tests/             Synthetic contracts, unit tests, browser tests, optional live test
 ```

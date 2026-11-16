@@ -15,28 +15,28 @@ import {
 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { errorMessage, listIncidents } from '../api/client'
+import { errorMessage, listAlerts } from '../api/client'
 import { useResource } from '../hooks/use-resource'
 import { ActivityChart } from '../components/ActivityChart'
 import { Badge, EmptyState, ErrorState, LoadingState } from '../components/ui'
 import {
   displayValue,
-  filterIncidents,
+  filterAlerts,
   formatDate,
   fullDate,
-  groupIncidents,
+  groupAlerts,
   periods,
   timeOnly,
-} from '../lib/incidents'
-import type { Filters, Period } from '../lib/incidents'
+} from '../lib/alerts'
+import type { Filters, Period } from '../lib/alerts'
 
 export function Dashboard() {
-  const { data, error, loading, reload } = useResource(listIncidents)
+  const { data, error, loading, reload } = useResource(listAlerts)
   const [params, setParams] = useSearchParams()
   const [now, setNow] = useState(Date.now)
   const [visible, setVisible] = useState(50)
   useEffect(() => {
-    document.title = 'Investigations · SentinelOps Lite'
+    document.title = 'Alerts · SentinelOps Lite'
   }, [])
   const period = params.get('period') || 'all'
   const filters: Filters = {
@@ -59,11 +59,11 @@ export function Dashboard() {
     setNow(Date.now())
     setVisible(50)
   }
-  const incidents = data || []
-  const filtered = filterIncidents(incidents, filters, now)
-  const statuses = [...new Set(['open', 'resolved', ...incidents.map((item) => item.status)])]
-  const severities = [...new Set(incidents.map((item) => item.severity))].sort()
-  const services = [...new Set(incidents.map((item) => item.service))].sort()
+  const alerts = data || []
+  const filtered = filterAlerts(alerts, filters, now)
+  const statuses = [...new Set(['firing', 'resolved', ...alerts.map((item) => item.status)])]
+  const severities = [...new Set(alerts.map((item) => item.severity))].sort()
+  const services = [...new Set(alerts.map((item) => item.service))].sort()
   const hasFilters =
     filters.status ||
     filters.severity ||
@@ -77,15 +77,15 @@ export function Dashboard() {
   }
   const stats = [
     {
-      label: 'Total incidents',
+      label: 'Total alerts',
       value: filtered.length,
       icon: Activity,
       tone: 'mint',
       note: 'In this view',
     },
     {
-      label: 'Open',
-      value: filtered.filter((item) => item.status === 'open').length,
+      label: 'Firing',
+      value: filtered.filter((item) => item.status === 'firing').length,
       icon: TriangleAlert,
       tone: 'lime',
       note: 'Awaiting resolution',
@@ -102,7 +102,7 @@ export function Dashboard() {
       value: new Set(filtered.map((item) => item.service)).size,
       icon: Box,
       tone: 'blue',
-      note: 'Across these incidents',
+      note: 'Across these alerts',
     },
   ]
   return (
@@ -113,7 +113,10 @@ export function Dashboard() {
             <span className="eyebrow-dot" />
             YOUR ON-CALL, IN FOCUS
           </div>
-          <h1>Investigations</h1>
+          <h1>Alerts</h1>
+          <Link className="text-button" to="/investigations/new">
+            Investigate selected alerts
+          </Link>
           <p>From the first alert to a clearer picture. Investigate with your telemetry.</p>
         </div>
         <button
@@ -154,11 +157,11 @@ export function Dashboard() {
               </section>
             ))}
           </div>
-          <ActivityChart incidents={filtered} period={filters.period} now={now} />
-          <section className="incident-section" aria-labelledby="list-heading">
+          <ActivityChart alerts={filtered} period={filters.period} now={now} />
+          <section className="alert-section" aria-labelledby="list-heading">
             <div className="list-heading">
               <h2 id="list-heading">
-                All incidents <span className="count-pill">{filtered.length}</span>
+                All alerts <span className="count-pill">{filtered.length}</span>
               </h2>
               <span className="sort-label">
                 <ArrowDownWideNarrow size={14} />
@@ -169,8 +172,8 @@ export function Dashboard() {
               <label className="search-field">
                 <Search size={16} />
                 <input
-                  aria-label="Search incidents"
-                  placeholder="Search incidents…"
+                  aria-label="Search alerts"
+                  placeholder="Search alerts…"
                   value={filters.search}
                   onChange={(event) => change('q', event.target.value)}
                 />
@@ -246,7 +249,7 @@ export function Dashboard() {
             {hasFilters && (
               <div className="filter-summary" role="status">
                 <span>
-                  {filtered.length} of {incidents.length} incidents match your filters
+                  {filtered.length} of {alerts.length} alerts match your filters
                 </span>
                 <button className="text-button" onClick={clear}>
                   Clear filters <X size={12} />
@@ -254,45 +257,45 @@ export function Dashboard() {
               </div>
             )}
             {filtered.length ? (
-              <div className="incident-list">
-                {groupIncidents(filtered.slice(0, visible)).map(([date, items]) => (
+              <div className="alert-list">
+                {groupAlerts(filtered.slice(0, visible)).map(([date, items]) => (
                   <section className="date-group" key={date}>
                     <h3>
                       {date === formatDate(now, { weekday: 'short' }) && <span>Today · </span>}
                       {date}
                       <span className="date-count">{items.length}</span>
                     </h3>
-                    {items.map((incident) => (
+                    {items.map((alert) => (
                       <Link
-                        className="incident-row"
-                        key={incident.id}
-                        to={`/incidents/${incident.id}`}
+                        className="alert-row"
+                        key={alert.id}
+                        to={`/alerts/${alert.id}`}
                         state={{ backSearch: params.toString() }}
                       >
                         <time
                           className="row-time"
-                          dateTime={incident.created_at}
-                          title={fullDate(incident.created_at)}
+                          dateTime={alert.created_at}
+                          title={fullDate(alert.created_at)}
                         >
-                          {timeOnly(incident.created_at)}
+                          {timeOnly(alert.created_at)}
                           <span>UTC</span>
                         </time>
                         <div
-                          className={`incident-icon ${incident.status === 'resolved' ? 'incident-icon-resolved' : ''}`}
+                          className={`alert-icon ${alert.status === 'resolved' ? 'alert-icon-resolved' : ''}`}
                         >
-                          {incident.status === 'resolved' ? (
+                          {alert.status === 'resolved' ? (
                             <CheckCircle2 size={19} />
                           ) : (
                             <TriangleAlert size={19} />
                           )}
                         </div>
-                        <div className="incident-main">
-                          <h4>{incident.title}</h4>
-                          {incident.summary && <p>{incident.summary}</p>}
+                        <div className="alert-main">
+                          <h4>{alert.title}</h4>
+                          {alert.summary && <p>{alert.summary}</p>}
                           <div className="row-chips">
-                            <Badge kind="service" value={incident.service} />
-                            <Badge kind="severity" value={incident.severity} />
-                            <Badge kind="status" value={incident.status} />
+                            <Badge kind="service" value={alert.service} />
+                            <Badge kind="severity" value={alert.severity} />
+                            <Badge kind="status" value={alert.status} />
                           </div>
                         </div>
                         <ChevronRight className="row-arrow" size={18} />
@@ -304,7 +307,7 @@ export function Dashboard() {
             ) : (
               <div className="panel">
                 <EmptyState
-                  title={hasFilters ? 'No incidents match your filters' : 'A clear place to start'}
+                  title={hasFilters ? 'No alerts match your filters' : 'A clear place to start'}
                   action={
                     hasFilters ? (
                       <button className="button button-secondary mt-5" onClick={clear}>
@@ -315,7 +318,7 @@ export function Dashboard() {
                 >
                   {hasFilters
                     ? 'Try another time period, service, or search term.'
-                    : 'Incidents will appear here when SentinelOps receives a monitoring alert.'}
+                    : 'Alerts will appear here when SentinelOps receives a monitoring alert.'}
                 </EmptyState>
               </div>
             )}
@@ -325,15 +328,15 @@ export function Dashboard() {
                   className="button button-secondary"
                   onClick={() => setVisible((count) => count + 50)}
                 >
-                  Show more incidents <ChevronDown size={15} />
+                  Show more alerts <ChevronDown size={15} />
                 </button>
               </div>
             )}
             <div className="list-footer">
               <span>
-                Showing {Math.min(visible, filtered.length)} of {filtered.length} incidents
+                Showing {Math.min(visible, filtered.length)} of {filtered.length} alerts
               </span>
-              <span>Activity based on incident creation time</span>
+              <span>Activity based on alert creation time</span>
             </div>
           </section>
         </>

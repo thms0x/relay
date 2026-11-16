@@ -36,34 +36,34 @@ class AlertManagerWebhook(BaseModel):
     alerts: list[AltertManagerAlert]
 
 
-class Incident(BaseModel):
+class Alert(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    alert_fingerprint: str
+    fingerprint: str
     title: str
     service: str
     severity: str
     summary: str
     status: str
     created_at: datetime
-    alert_started_at: datetime | None = None
-    alert_ended_at: datetime | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
     resolved_at: datetime | None = None
     first_received_at: datetime | None = None
     last_received_at: datetime | None = None
-    alert_labels: dict[str, str] | None = None
-    alert_annotations: dict[str, str] | None = None
+    labels: dict[str, str] | None = None
+    annotations: dict[str, str] | None = None
 
 
-class IncidentEvent(BaseModel):
+class AlertEvent(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    incident_id: UUID
+    alert_id: UUID
     status: AlertStatus
     outcome: Literal["opened", "resolved", "duplicate", "stale"]
-    alert_ended_at: datetime | None
+    ended_at: datetime | None
     received_at: datetime
-    alert_labels: dict[str, str]
-    alert_annotations: dict[str, str]
+    labels: dict[str, str]
+    annotations: dict[str, str]

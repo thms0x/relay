@@ -1,0 +1,62 @@
+from datetime import datetime, timezone
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sentinelops.alerts.repository import AlertRepository
+from sentinelops.alerts.schemas import Alert, AlertEvent, AlertManagerWebhook
+from sentinelops.alerts.service import AlertService
+from sentinelops.database import get_db
+
+router = APIRouter()
+
+
+@router.post("/webhooks/alertmanager")
+async def receive_alert(
+    payload: AlertManagerWebhook, session: AsyncSession = Depends(get_db)
+):
+    service = AlertService(AlertRepository(session))
+    received_at = datetime.now(timezone.utc)
+    alerts = {}
+    created = 0
+
+    async with session.begin():
+        # A consistent lock order prevents deadlocks between overlapping batches.
+        ordered = sorted(
+            enumerate(payload.alerts),
+            key=lambda item: (item[1].fingerprint, item[1].startsAt),
+        )
+        for index, alert in ordered:
+            saved, was_created = await service.process_alert(alert, received_at)
+            if alert.status == "firing":
+                alerts[index] = saved
+                created += 1 if was_created else 0
+
+    return {
+        "created": created,
+        "alerts": [alerts[index] for index in sorted(alerts)],
+    }
+
+
+@router.get("/alerts", response_model=list[Alert])
+async def list_alerts(session: AsyncSession = Depends(get_db)):
+    service = AlertService(AlertRepository(session))
+    return await service.list_alerts()
+
+
+@router.get("/alerts/{alert_id}", response_model=Alert)
+async def get_alert(alert_id: UUID, session: AsyncSession = Depends(get_db)):
+    service = AlertService(AlertRepository(session))
+    alert = await service.get_alert(alert_id)
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return alert
+
+
+@router.get("/alerts/{alert_id}/events", response_model=list[AlertEvent])
+async def list_alert_events(alert_id: UUID, session: AsyncSession = Depends(get_db)):
+    service = AlertService(AlertRepository(session))
+    if await service.get_alert(alert_id) is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return await service.list_events(alert_id)

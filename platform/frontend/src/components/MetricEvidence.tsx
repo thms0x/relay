@@ -1,9 +1,9 @@
 import { ChartNoAxesCombined, Code2 } from 'lucide-react'
-import type { Investigation } from '../api/types'
-import { fullDate } from '../lib/incidents'
+import type { Baseline } from '../api/types'
+import { fullDate } from '../lib/alerts'
 import { CopyButton, EmptyState } from './ui'
 
-export function MetricEvidence({ baseline }: { baseline?: Investigation['baseline'] }) {
+export function MetricEvidence({ baseline }: { baseline?: Baseline }) {
   if (!baseline)
     return (
       <div className="panel">
