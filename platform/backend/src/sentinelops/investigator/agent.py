@@ -44,10 +44,6 @@ def build_agent(incident_time: datetime):
     async def investigate_node(state: MessagesState):
         messages = state["messages"]
 
-        tool_calls_used = sum(
-            len(getattr(message, "tool_calls", []) or []) for message in messages
-        )
-
         response = await model_with_tools.ainvoke(
             [
                 SystemMessage(content=INVESTIGATION_PROMPT),
