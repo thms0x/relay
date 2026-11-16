@@ -2,7 +2,35 @@
 
 React, TypeScript, Vite, Tailwind CSS, React Router, Lucide, and `react-markdown` with GitHub-flavored Markdown. Fonts are served locally. All application data comes from the existing FastAPI service; synthetic data exists only in `tests/`.
 
-## Run locally
+## Run with Docker
+
+Start the existing backend stack first using its normal configuration. The frontend joins the existing external `sentinelops-shared` network and connects to the backend's `sentinelops-api:8000` alias.
+
+```sh
+cd platform/frontend
+docker compose up --build -d
+```
+
+Open <http://localhost:8080>. No host Node.js installation is required. The multi-stage Dockerfile installs locked dependencies and builds with Node.js 24, then copies only the production assets into an Nginx runtime. Nginx serves the SPA and proxies `/api/*` to FastAPI without the `/api` prefix. This supports direct detail-page URLs and synchronous investigations with a 300-second upstream read timeout. Backend errors are passed through, and investigation POSTs are not retried automatically.
+
+The shared network must already exist, as required by the backend and demo Compose files. For first-time setup, create it once with `docker network create sentinelops-shared`. The frontend can start while the backend is unavailable; API requests then return a gateway error until it is reachable. Docker DNS is refreshed when the backend container is recreated. The container health check at `/healthz` checks the frontend server independently of backend availability.
+
+Compose settings can be supplied in the shell or in `platform/frontend/.env` (copy `.env.example` if useful):
+
+| Variable        | Default                       | Purpose                                                                                                                                 |
+| --------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `FRONTEND_PORT` | `8080`                        | Host port, bound to `127.0.0.1` like the backend.                                                                                       |
+| `BACKEND_URL`   | `http://sentinelops-api:8000` | Runtime upstream origin reachable from the frontend container; use a scheme, host, and optional port, without a path or trailing slash. |
+
+For example, `FRONTEND_PORT=8081 docker compose up --build -d` changes the published port. `BACKEND_URL` is server-side runtime configuration; changing it recreates the container without rebuilding browser assets. The container always builds with the same-origin `/api` prefix. Local environment files, dependencies, and build/test output are excluded from the Docker context.
+
+```sh
+docker compose ps
+docker compose logs frontend
+docker compose down
+```
+
+## Run locally without Docker
 
 Use Node.js 22.13+ within the 22.x line, or Node.js 24+, and npm. Start the existing backend using its normal configuration, then:
 
@@ -68,11 +96,11 @@ LIVE_API_TESTS=1 npm run test:e2e -- tests/live.spec.ts --project=desktop --work
 
 Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium executable, or `PLAYWRIGHT_BROWSERS_PATH` if browsers are installed outside Playwright's default cache. The `minimatch` override keeps the lint tooling on the patched 11.x release; remove it when upstream tooling adopts that version.
 
-## Build and deploy
+## Build and deploy without Docker
 
 `npm run build` produces `dist/`. `npm run preview` serves that build locally with the same API proxy; Vite preview is for local verification, not production hosting.
 
-Serve the built files behind a same-origin reverse proxy that forwards `/api/*` to FastAPI **without** the `/api` prefix and falls back to `index.html` for client routes such as `/incidents/{id}`. The Vite proxy is not bundled into `dist/`. Allow long responses on the investigation route; a five-minute upstream read timeout is a reasonable initial deployment setting and should match actual analysis durations. Apply access controls at the existing API/deployment boundary.
+The Docker deployment above includes the production server and proxy. For other static hosting, serve the built files behind a same-origin reverse proxy that forwards `/api/*` to FastAPI **without** the `/api` prefix and falls back to `index.html` for client routes such as `/incidents/{id}`. The Vite proxy is not bundled into `dist/`. Allow long responses on the investigation route; a five-minute upstream read timeout is a reasonable initial deployment setting and should match actual analysis durations. Apply access controls at the existing API/deployment boundary.
 
 Example location blocks inside an existing Nginx server (adjust the static root and upstream for your deployment):
 
