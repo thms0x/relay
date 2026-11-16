@@ -3,6 +3,7 @@ import os
 from datetime import datetime
 from typing import Literal
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -39,9 +40,32 @@ def build_agent(start: datetime, end: datetime, store):
 
     def record_tool(original):
         async def recorded(**arguments):
-            return await store.capture(
-                "tool", original.name, arguments, lambda: original.ainvoke(arguments)
-            )
+            try:
+                return await store.capture(
+                    "tool",
+                    original.name,
+                    arguments,
+                    lambda: original.ainvoke(arguments),
+                )
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (400, 422):
+                    raise
+                message = (
+                    "Telemetry query was rejected; check its syntax and result type."
+                )
+                try:
+                    payload = exc.response.json()
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+                    message = payload["error"][:1000]
+                return json.dumps(
+                    {
+                        "error": "query_rejected",
+                        "status_code": exc.response.status_code,
+                        "message": message,
+                    }
+                )
 
         return original.model_copy(update={"coroutine": recorded})
 
