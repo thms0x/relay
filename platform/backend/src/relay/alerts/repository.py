@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sentinelops.models import AlertEventRecord, AlertRecord
+from relay.models import AlertEventRecord, AlertRecord
 
 
 class AlertRepository:

@@ -6,10 +6,10 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_alert_schemas import alert_payload
 
-from sentinelops.alerts.repository import AlertRepository
-from sentinelops.alerts.schemas import AltertManagerAlert
-from sentinelops.alerts.service import AlertService
-from sentinelops.models import AlertRecord, Base
+from relay.alerts.repository import AlertRepository
+from relay.alerts.schemas import AltertManagerAlert
+from relay.alerts.service import AlertService
+from relay.models import AlertRecord, Base
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 

@@ -4,10 +4,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sentinelops.alerts.repository import AlertRepository
-from sentinelops.alerts.schemas import Alert, AlertEvent, AlertManagerWebhook
-from sentinelops.alerts.service import AlertService
-from sentinelops.database import get_db
+from relay.alerts.repository import AlertRepository
+from relay.alerts.schemas import Alert, AlertEvent, AlertManagerWebhook
+from relay.alerts.service import AlertService
+from relay.database import get_db
 
 router = APIRouter()
 

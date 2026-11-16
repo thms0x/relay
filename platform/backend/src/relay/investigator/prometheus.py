@@ -2,11 +2,14 @@ from datetime import datetime
 
 import httpx
 
+
 class PrometheusClient:
     def __init__(self, base_url: str):
         self.base_url = base_url
 
-    async def instant_query(self, expression: str, at: datetime | None = None) -> list[dict]:
+    async def instant_query(
+        self, expression: str, at: datetime | None = None
+    ) -> list[dict]:
         params = {"query": expression}
 
         if at is not None:
@@ -18,17 +21,19 @@ class PrometheusClient:
 
             payload = response.json()
 
-            if payload["status"] != "success": 
+            if payload["status"] != "success":
                 raise ValueError(f"Prometheus query failed: {payload}")
 
             return payload["data"]["result"]
 
-    async def range_query(self, expression: str, start: datetime, end: datetime, step: str = "15s") -> list[dict]:
+    async def range_query(
+        self, expression: str, start: datetime, end: datetime, step: str = "15s"
+    ) -> list[dict]:
         params = {
             "query": expression,
             "start": start.isoformat(),
             "end": end.isoformat(),
-            "step": step
+            "step": step,
         }
 
         async with httpx.AsyncClient(base_url=self.base_url, timeout=10.0) as client:
@@ -47,17 +52,13 @@ class PrometheusClient:
             base_url=self.base_url,
             timeout=10.0,
         ) as client:
-            response = await client.get(
-                "/api/v1/label/__name__/values"
-            )
+            response = await client.get("/api/v1/label/__name__/values")
             response.raise_for_status()
 
             payload = response.json()
 
             if payload["status"] != "success":
-                raise ValueError(
-                    f"Metric discovery failed: {payload}"
-                )
+                raise ValueError(f"Metric discovery failed: {payload}")
 
             return payload["data"]
 
@@ -77,7 +78,6 @@ class PrometheusClient:
                 raise ValueError(f"Label discovery failed: {payload}")
 
             return payload["data"]
-
 
     async def label_values(
         self,
@@ -122,17 +122,16 @@ class PrometheusClient:
 
         for group in payload["data"]["groups"]:
             for rule in group["rules"]:
-                if (
-                    rule.get("type") == "alerting"
-                    and rule.get("name") == alert_name
-                ):
-                    matches.append({
-                        "name": rule["name"],
-                        "expression": rule["query"],
-                        "labels": rule.get("labels", {}),
-                        "for_seconds": rule.get("duration"),
-                        "group": group["name"],
-                    })
+                if rule.get("type") == "alerting" and rule.get("name") == alert_name:
+                    matches.append(
+                        {
+                            "name": rule["name"],
+                            "expression": rule["query"],
+                            "labels": rule.get("labels", {}),
+                            "for_seconds": rule.get("duration"),
+                            "group": group["name"],
+                        }
+                    )
 
         # Don't guess if multiple rules have the same name.
         return matches[0] if len(matches) == 1 else None

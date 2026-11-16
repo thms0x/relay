@@ -8,14 +8,14 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sentinelops.alerts.schemas import Alert
-from sentinelops.investigations.schemas import (
+from relay.alerts.schemas import Alert
+from relay.investigations.schemas import (
     CreateInvestigation,
     Investigation,
     InvestigationDetail,
     RunSummary,
 )
-from sentinelops.models import (
+from relay.models import (
     AlertRecord,
     InvestigationAlertRecord,
     InvestigationRecord,

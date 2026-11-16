@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select, update
 
-from sentinelops.models import (
+from relay.models import (
     InvestigationEvidenceRecord,
     InvestigationRecord,
     InvestigationRunRecord,

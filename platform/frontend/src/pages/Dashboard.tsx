@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { errorMessage, listAlerts } from '../api/client'
 import { useResource } from '../hooks/use-resource'
 import { ActivityChart } from '../components/ActivityChart'
@@ -35,9 +35,6 @@ export function Dashboard() {
   const [params, setParams] = useSearchParams()
   const [now, setNow] = useState(Date.now)
   const [visible, setVisible] = useState(50)
-  useEffect(() => {
-    document.title = 'Alerts · SentinelOps Lite'
-  }, [])
   const period = params.get('period') || 'all'
   const filters: Filters = {
     status: params.get('status') || '',
@@ -318,7 +315,7 @@ export function Dashboard() {
                 >
                   {hasFilters
                     ? 'Try another time period, service, or search term.'
-                    : 'Alerts will appear here when SentinelOps receives a monitoring alert.'}
+                    : 'Alerts will appear here when Relay receives a monitoring alert.'}
                 </EmptyState>
               </div>
             )}

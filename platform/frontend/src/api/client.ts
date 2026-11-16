@@ -33,7 +33,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    throw new ApiError('We couldn’t reach SentinelOps. Check your connection and try again.', 0)
+    throw new ApiError('We couldn’t reach Relay. Check your connection and try again.', 0)
   }
   if (!response.ok) {
     const message =
@@ -47,7 +47,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
               ? 'A run is already active, or this request key was used for different inputs.'
               : response.status === 504
                 ? 'The request timed out. The investigation may still be running on the server.'
-                : `SentinelOps couldn’t complete the request (HTTP ${response.status}). Please try again.`
+                : `Relay couldn’t complete the request (HTTP ${response.status}). Please try again.`
     throw new ApiError(message, response.status)
   }
   // Also detects a missing production proxy that serves index.html for API URLs.

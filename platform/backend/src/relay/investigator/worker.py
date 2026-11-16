@@ -2,9 +2,9 @@ import asyncio
 import logging
 import signal
 
-from sentinelops.database import SessionLocal, engine
-from sentinelops.investigations.jobs import LeaseLost, RunStore, claim_run
-from sentinelops.investigator.service import investigate
+from relay.database import SessionLocal, engine
+from relay.investigations.jobs import LeaseLost, RunStore, claim_run
+from relay.investigator.service import investigate
 
 logger = logging.getLogger(__name__)
 

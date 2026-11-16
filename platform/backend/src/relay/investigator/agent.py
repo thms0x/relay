@@ -8,9 +8,9 @@ from langchain_groq import ChatGroq
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from sentinelops.investigator.prompts import INVESTIGATION_PROMPT, REPORT_PROMPT
-from sentinelops.investigator.tempo import TempoClient
-from sentinelops.investigator.tools import (
+from relay.investigator.prompts import INVESTIGATION_PROMPT, REPORT_PROMPT
+from relay.investigator.tempo import TempoClient
+from relay.investigator.tools import (
     discover_label_values,
     discover_metrics,
     make_instant_query_tool,

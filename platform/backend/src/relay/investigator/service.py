@@ -5,11 +5,11 @@ from datetime import datetime
 import httpx
 from langchain_core.messages import HumanMessage
 
-from sentinelops.investigator.agent import build_agent
-from sentinelops.investigator.evidence import collect_baseline
-from sentinelops.investigator.prometheus import PrometheusClient
-from sentinelops.investigator.tempo import TempoClient
-from sentinelops.investigator.trace_evidence import collect_trace_evidence
+from relay.investigator.agent import build_agent
+from relay.investigator.evidence import collect_baseline
+from relay.investigator.prometheus import PrometheusClient
+from relay.investigator.tempo import TempoClient
+from relay.investigator.trace_evidence import collect_trace_evidence
 
 
 async def investigate(snapshot: dict, store) -> dict:

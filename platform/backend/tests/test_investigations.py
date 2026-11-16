@@ -9,10 +9,10 @@ from fastapi import FastAPI, HTTPException
 from sqlalchemy import func, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 
-from sentinelops.investigations.jobs import LeaseLost, RunStore, claim_run
-from sentinelops.investigations.schemas import CreateInvestigation
-from sentinelops.investigations.service import InvestigationService
-from sentinelops.models import (
+from relay.investigations.jobs import LeaseLost, RunStore, claim_run
+from relay.investigations.schemas import CreateInvestigation
+from relay.investigations.service import InvestigationService
+from relay.models import (
     AlertRecord,
     Base,
     InvestigationAlertRecord,
@@ -193,7 +193,7 @@ class InvestigationTests(PostgreSQLCase):
         self.assertIsNone((await self.run_record(run_id)).analysis)
 
     async def test_worker_saves_report_and_failed_run_keeps_partial_evidence(self):
-        from sentinelops.investigator.worker import process_one
+        from relay.investigator.worker import process_one
 
         _, successful = await self.create_case()
 
@@ -244,7 +244,7 @@ class InvestigationTests(PostgreSQLCase):
         self.assertFalse(await process_one(self.sessions, good))
 
     async def test_worker_cancellation_marks_interrupted_and_retains_steps(self):
-        from sentinelops.investigator.worker import process_one
+        from relay.investigator.worker import process_one
 
         _, run_id = await self.create_case()
         started = asyncio.Event()
@@ -265,9 +265,9 @@ class InvestigationTests(PostgreSQLCase):
         self.assertEqual(await self.count(InvestigationEvidenceRecord), 1)
 
     async def test_api_roundtrip_validation_and_cross_case_run_access(self):
-        from sentinelops.alerts.router import router as alert_router
-        from sentinelops.database import get_db
-        from sentinelops.investigations.router import router as investigation_router
+        from relay.alerts.router import router as alert_router
+        from relay.database import get_db
+        from relay.investigations.router import router as investigation_router
 
         test_app = FastAPI()
         test_app.include_router(alert_router)
@@ -346,8 +346,8 @@ class InvestigationTests(PostgreSQLCase):
     async def test_completed_report_and_evidence_are_readable_from_fresh_http_requests(
         self,
     ):
-        from sentinelops.database import get_db
-        from sentinelops.investigations.router import router
+        from relay.database import get_db
+        from relay.investigations.router import router
 
         case_id, run_id = await self.create_case()
         run = await claim_run(self.sessions)

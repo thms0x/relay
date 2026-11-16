@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sentinelops.database import get_db
-from sentinelops.investigations.schemas import (
+from relay.database import get_db
+from relay.investigations.schemas import (
     CreateInvestigation,
     Evidence,
     Investigation,
@@ -14,8 +14,8 @@ from sentinelops.investigations.schemas import (
     RunDetail,
     RunSummary,
 )
-from sentinelops.investigations.service import InvestigationService
-from sentinelops.models import (
+from relay.investigations.service import InvestigationService
+from relay.models import (
     InvestigationEvidenceRecord,
     InvestigationRecord,
     InvestigationRunRecord,

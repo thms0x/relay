@@ -1,7 +1,7 @@
 import json
 from datetime import datetime
 
-from sentinelops.investigator.prometheus import PrometheusClient
+from relay.investigator.prometheus import PrometheusClient
 
 
 async def collect_baseline(

@@ -39,6 +39,22 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page)
 })
 
+test('Relay branding and page titles follow navigation', async ({ page }) => {
+  await page.goto('/investigations')
+  const brand = page.getByRole('link', { name: 'Relay home' })
+  await expect(brand).toBeVisible()
+  await expect(brand).toHaveText('Relay')
+  await expect(brand.locator('img')).toHaveAttribute('src', '/favicon.svg')
+  await expect(page).toHaveTitle('Investigations · Relay')
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByText('Alerts').click()
+  await expect(page).toHaveTitle('Alerts · Relay')
+  await brand.click()
+  await expect(page).toHaveTitle('Investigations · Relay')
+  await page.getByRole('link', { name: 'New investigation', exact: true }).click()
+  await expect(page).toHaveTitle('New investigation · Relay')
+  await expect(page.locator('.app-footer')).toContainText('Relay')
+})
+
 test('alerts dashboard filters and restores navigation, and old links redirect', async ({
   page,
 }, testInfo) => {
@@ -103,7 +119,7 @@ test('reports and all evidence remain available after reload', async ({ page }, 
   await expect(page.locator('.evidence-step')).toContainText('http_requests_total')
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Download' }).click()
-  expect((await download).suggestedFilename()).toBe(`sentinelops-${run.id}.md`)
+  expect((await download).suggestedFilename()).toBe(`relay-${run.id}.md`)
   await page.screenshot({ path: testInfo.outputPath('saved-case.png'), fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   const accessibility = await new AxeBuilder({ page })
