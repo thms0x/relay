@@ -59,6 +59,9 @@ def make_window_query_tool(start: datetime, end: datetime):
         """Execute a historical PromQL range query around the incident.
         Use this for additional incident evidence, not current metrics.
         The time window is provided automatically.
+        The expression must return an instant vector or scalar. Wrap range
+        selectors in functions, such as min_over_time(up[30m]); do not submit
+        a bare range selector such as up[30m].
         """
         if len(expression) > 500:
             return json.dumps({"error": "Query too long"})

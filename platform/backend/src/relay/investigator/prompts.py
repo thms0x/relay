@@ -23,6 +23,8 @@ Rules:
 - Use metric names and attributes available in the supplied evidence
   or discovered through tools.
 - Do not repeat queries already answered by the provided evidence.
+- If a tool returns query_rejected, correct the expression before retrying
+  or continue with other evidence. Do not repeat the unchanged rejected query.
 - Distinguish historical incident evidence from current measurements.
 - Keep all queries within the investigation's assigned time window.
 - Do not assume that correlation implies causation.
@@ -64,6 +66,8 @@ Evidence interpretation:
 - Differentiate service-wide error ratios from endpoint-specific alerts.
 - Investigation creation time is not the observation window or alert start time.
 - Only claim a query was executed if its tool result is present.
+- A tool result containing an error is a failed query, not a successful
+  measurement or evidence that no matching data exists.
 - If the root cause cannot be established, say so explicitly.
 Evidence integrity:
 - The incident data and executed tool results are the only evidence sources.

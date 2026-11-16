@@ -1,8 +1,10 @@
+import json
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from langchain_core.messages import AIMessage
+import httpx
+from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import ValidationError
 
 from relay.investigations.schemas import CreateInvestigation
@@ -60,6 +62,144 @@ class Telemetry:
 
 
 class InvestigatorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_agent_corrects_rejected_query_and_preserves_failed_evidence(self):
+        bad = 'up{job="inventory"}[30m]'
+        corrected = 'up{job="inventory"}'
+        detail = 'invalid expression type "range vector" for range query'
+        start = datetime(2026, 11, 16, 19, 35, tzinfo=timezone.utc)
+        end = datetime(2026, 11, 16, 19, 40, tzinfo=timezone.utc)
+
+        for status, body in (
+            (400, json.dumps({"error": detail})),
+            (422, json.dumps({"error": detail})),
+            (400, "Bad request"),
+        ):
+            with self.subTest(status=status, body=body):
+                telemetry, store, feedback = Telemetry(), MemoryStore(), []
+                expressions = []
+
+                async def range_query(expression, start, end, step):
+                    expressions.append(expression)
+                    if expression == bad:
+                        request = httpx.Request(
+                            "GET", "http://prometheus/api/v1/query_range"
+                        )
+                        response = httpx.Response(status, text=body, request=request)
+                        response.raise_for_status()
+                    return [{"metric": {}, "values": [[123, "1"]]}]
+
+                telemetry.range_query = range_query
+
+                class Model:
+                    model_name = "stub"
+
+                    def __init__(self, **kwargs):
+                        self.calls = 0
+
+                    def bind_tools(self, tools, **kwargs):
+                        return self
+
+                    async def ainvoke(self, messages):
+                        self.calls += 1
+                        if self.calls == 2:
+                            feedback.append(json.loads(messages[-1].content))
+                        if self.calls <= 2:
+                            return AIMessage(
+                                content="",
+                                tool_calls=[
+                                    {
+                                        "id": f"query-{self.calls}",
+                                        "name": "query_incident_metrics",
+                                        "args": {
+                                            "expression": bad
+                                            if self.calls == 1
+                                            else corrected
+                                        },
+                                        "type": "tool_call",
+                                    }
+                                ],
+                            )
+                        return AIMessage(content="Corrected query supports this report")
+
+                with (
+                    patch.dict("os.environ", {"TEMPO_URL": "http://tempo"}),
+                    patch("relay.investigator.agent.ChatGroq", Model),
+                    patch(
+                        "relay.investigator.tools.get_prometheus",
+                        return_value=telemetry,
+                    ),
+                ):
+                    result = await build_agent(start, end, store).ainvoke(
+                        {"messages": [("human", "Investigate Inventory")]}
+                    )
+                self.assertEqual(expressions, [bad, corrected])
+                self.assertEqual(feedback[0]["error"], "query_rejected")
+                self.assertEqual(feedback[0]["status_code"], status)
+                if body.startswith("{"):
+                    self.assertEqual(feedback[0]["message"], detail)
+                else:
+                    self.assertIn("query was rejected", feedback[0]["message"])
+                steps = [s for s in store.steps if s["source"] == "tool"]
+                self.assertEqual(steps[0]["arguments"], {"expression": bad})
+                self.assertEqual(steps[0]["error"]["type"], "HTTPStatusError")
+                self.assertIsNotNone(steps[1]["result"])
+                self.assertIn("Corrected query", result["messages"][-1].content)
+                self.assertEqual(
+                    len([m for m in result["messages"] if isinstance(m, ToolMessage)]),
+                    2,
+                )
+
+    async def test_unexpected_tool_http_errors_still_propagate(self):
+        for status in (401, 500):
+            with self.subTest(status=status):
+                telemetry, store = Telemetry(), MemoryStore()
+
+                async def range_query(**kwargs):
+                    request = httpx.Request(
+                        "GET", "http://prometheus/api/v1/query_range"
+                    )
+                    httpx.Response(status, request=request).raise_for_status()
+
+                telemetry.range_query = range_query
+
+                class Model:
+                    model_name = "stub"
+
+                    def __init__(self, **kwargs):
+                        pass
+
+                    def bind_tools(self, tools, **kwargs):
+                        return self
+
+                    async def ainvoke(self, messages):
+                        return AIMessage(
+                            content="",
+                            tool_calls=[
+                                {
+                                    "id": "query",
+                                    "name": "query_incident_metrics",
+                                    "args": {"expression": "up"},
+                                    "type": "tool_call",
+                                }
+                            ],
+                        )
+
+                with (
+                    patch.dict("os.environ", {"TEMPO_URL": "http://tempo"}),
+                    patch("relay.investigator.agent.ChatGroq", Model),
+                    patch(
+                        "relay.investigator.tools.get_prometheus",
+                        return_value=telemetry,
+                    ),
+                    self.assertRaises(httpx.HTTPStatusError),
+                ):
+                    at = datetime(2026, 11, 16, tzinfo=timezone.utc)
+                    await build_agent(at, at, store).ainvoke(
+                        {"messages": [("human", "Investigate Inventory")]}
+                    )
+                failed = next(s for s in store.steps if s.get("error"))
+                self.assertEqual(failed["error"]["type"], "HTTPStatusError")
+
     async def test_agent_persists_tool_results_model_usage_and_report(self):
         telemetry, store = Telemetry(), MemoryStore()
 
