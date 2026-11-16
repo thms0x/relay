@@ -24,31 +24,62 @@ The backend Dockerfile pins Python to an explicit patch version/Debian variant a
 
 To update a pin, pull the intended release, inspect its registry digest and reported version, and update the tag **and** digest together. Verify the build using an isolated context with harmless sentinel files, inspect the image layers for those values, and confirm non-root API startup and a healthy `/health` endpoint. Keep `uv.lock` changes explicit if updating Python dependencies. Digest pins require deliberate updates to receive upstream security fixes; they do not claim the complete image is bit-for-bit reproducible.
 
-## Alert occurrences and lifecycle history
+## Alerts and investigations
 
-An occurrence is identified by `(fingerprint, startsAt)`, including after resolution. PostgreSQL enforces uniqueness on that pair. Different start times create independent incidents, even if both remain open while a resolution is delayed. A resolution changes only its matching occurrence. A resolution delivered before its firing creates a resolved incident that later firing deliveries cannot reopen. These records are visible in incident reads, but resolution-only deliveries do not increase the webhook response's `created` count. The existing response shape (`created`, plus incidents for firing alerts in payload order) is preserved.
+Alerts store Alertmanager occurrences independently of agent work. PostgreSQL deduplicates `(fingerprint, started_at)` across firing and resolved alerts. Resolutions affect only the matching occurrence; resolution-before-firing deliveries cannot reopen it. `alert_events` preserves every accepted delivery, including duplicates and stale transitions. Webhooks never start the agent or create investigation cases.
 
-Both webhook and alert statuses must be `firing` or `resolved`. `startsAt` and supplied `endsAt` must include a timezone; resolved alerts require an end at or after the start. The Alertmanager zero end (`0001-01-01T00:00:00Z`) is treated as an unknown end for firing alerts. Fingerprints are required and limited to 128 characters; `alertname`, `service`, and `severity` labels are limited to 255, 100, and 50 characters. Invalid batches return HTTP 422 before any alerts are written.
+An investigation is a manually created case with a title and a fixed, shared observation window. Select one or more existing alerts; `investigation_alerts` links them without copying the canonical records. An alert can participate in several cases. A case's execution state comes from its latest run, independently of alert resolution.
 
-Incident reads include `alert_ended_at` (the alert's `endsAt`), `resolved_at` (receipt time of the first accepted resolution), and `first_received_at`/`last_received_at` (webhook receipt times). `GET /incidents/{id}/events` returns delivery history with each receipt time, alert status, end time, labels, annotations, and outcome: `opened`, `resolved`, `duplicate`, or `stale`. Late firings and conflicting resolutions are recorded as stale; the first resolution's end and receipt time remain unchanged. Duplicate deliveries retain one incident while adding audit events. Row locks and a consistent batch lock order serialize lifecycle writes; incident changes and their events commit atomically.
+Each `investigation_runs` row retains an immutable input snapshot, run number, queued/running/completed/failed status, model identity, usage totals, report, errors, and execution timestamps. Each `investigation_evidence` row belongs to a run and retains a collection step's source, tool/query arguments, returned data, execution times, and errors. Baseline metrics, loaded alert rules, retrieved traces, and agent tool responses are persisted as they are collected. Existing tool response limits still apply. Message transcripts and provider reasoning are not stored. Reports and evidence survive navigation, browser closure, and API restarts.
+
+The worker uses PostgreSQL as its queue; no additional queue dependency is required. It claims jobs with `FOR UPDATE SKIP LOCKED`, commits before making external calls, and saves progress in short transactions. One active run per case is enforced by a partial unique index. Request UUIDs make case creation and reruns idempotent; reusing a key for different inputs returns HTTP 409. Cases retain their original alert membership/window; rerunning snapshots the latest alert state into a new run.
+
+### API
+
+| Request | Behavior |
+| --- | --- |
+| `POST /webhooks/alertmanager` | Save alerts/events; return `{created, alerts}` for firing deliveries in payload order. |
+| `GET /alerts`, `GET /alerts/{id}` | Read stored alert occurrences. |
+| `GET /alerts/{id}/events` | Read delivery history. |
+| `POST /investigations` | Create a case and queue its first run atomically; HTTP 202 and a Location header. |
+| `GET /investigations`, `GET /investigations/{id}` | Read cases with latest-run summaries; details include linked alerts. |
+| `GET /investigations/{id}/runs` | Read run summaries, newest first. |
+| `POST /investigations/{id}/runs` | Queue another run; HTTP 202, or 409 if another run is active. |
+| `GET /investigations/{id}/runs/{run_id}` | Read the saved report, input snapshot, model, and usage. |
+| `GET /investigations/{id}/runs/{run_id}/evidence` | Read ordered evidence, including partially collected evidence from failed runs. |
+
+Both creation endpoints require an `Idempotency-Key` header containing a UUID. Creating a case accepts `alert_ids`, optional `title` (1–255 characters), `window_start`, and `window_end`. Times must include a timezone and define a positive window of at most 24 hours. Multiple services use the same window; instant queries are anchored at its end. List/run-summary endpoints omit evidence bodies and report text.
+
+The old `/incidents` API and synchronous `/incidents/{id}/investigate` endpoint are retired. Deploy the matching frontend with this backend. Existing browser incident links redirect to alert pages.
+
+Webhook validation retains the occurrence fix: only `firing`/`resolved` statuses, timezone-aware timestamps, and database-compatible field lengths are accepted. Resolved alerts require a real end at or after their start; Alertmanager's zero end means unknown for firing alerts. Invalid batches return 422 before writes. Alert fields use `fingerprint`, `started_at`, `ended_at`, `labels`, and `annotations`.
+
+### Worker operation
+
+Compose starts `worker` from the same image as the API, using the same runtime model/telemetry configuration. Outside Compose, run `python -m sentinelops.investigator.worker` alongside the API. Each worker processes one job at a time; additional workers safely share the queue. Workers heartbeat every 15 seconds. When a worker claims work, it marks runs with heartbeats older than 90 seconds failed with `worker_interrupted`. Graceful shutdown also marks an in-flight run interrupted. Worker tokens fence late results from expired owners. Interrupted runs retain evidence and require an explicit rerun; model calls are not automatically replayed.
+
+Inspect worker logs and queued/running/failed run summaries when diagnosing progress. A stopped worker leaves new jobs queued until one is started. The API's `/health` endpoint remains a process check, not a worker/model availability check.
 
 ### Existing databases
 
-`sentinelops.init_db` creates the current schema for **new databases only**. For an existing database, back it up and stop webhook writers, then apply migration 001 once from this directory before starting the updated backend:
+`sentinelops.init_db` creates the current schema for **new databases only**. Existing databases must apply the versioned migrations exactly once, with a backup and writers stopped. From this directory:
 
 ```sh
-docker compose stop backend
-docker compose exec -T postgres psql -U sentinelops_user -d sentinelops_db \
-  -v ON_ERROR_STOP=1 < migrations/001_alert_occurrences.sql
-# After the migration succeeds:
-docker compose up --build -d backend
+docker compose stop backend worker
+# Back up before applying migrations:
+docker compose exec -T postgres pg_dump -U sentinelops_user -d sentinelops_db > sentinelops-before-investigations.sql
+# Apply 001 only if the occurrence migration has not already been applied:
+docker compose exec -T postgres psql -U sentinelops_user -d sentinelops_db -v ON_ERROR_STOP=1 < migrations/001_alert_occurrences.sql
+# Apply 002 after 001 has succeeded:
+docker compose exec -T postgres psql -U sentinelops_user -d sentinelops_db -v ON_ERROR_STOP=1 < migrations/002_investigations.sql
+docker compose up --build -d backend worker
 ```
 
-The migration is transactional and replaces the active-fingerprint index with occurrence uniqueness. If legacy rows already share a non-null fingerprint/start pair, it aborts without changing data; reconcile those rows' history before retrying. It preserves incidents with unknown (`NULL`) starts without guessing an occurrence identity, so incoming resolutions cannot close them. Legacy receipt bounds use `created_at` as the only available timestamp; unknown historical end/resolution times remain null, and historical delivery events cannot be reconstructed.
+Migration 002 transactionally renames `incidents` to `alerts` and `incident_events` to `alert_events`, preserves IDs and all existing history, converts `open` alert status to `firing`, and creates the investigation tables. It does not fabricate cases or reports from legacy alerts. Original receipt bounds and nullable legacy starts/end/resolution timestamps remain intact. Migration 001 aborts if legacy duplicate occurrence identities require reconciliation. Do not rerun already applied migrations; failures roll back that migration's transaction. Restoring the backup is required to roll back the full deployment; the old backend cannot use the renamed schema.
 
 ### Regression tests
 
-Tests use the standard library's unittest runner and the locked application dependencies. PostgreSQL tests create and drop uniquely named schemas; use a test database account with schema-creation permission. They cover duplicate and concurrent deliveries, delayed resolution after refiring, resolution before firing, overlapping occurrences, batch lock ordering, transaction rollback, validation, the API, and migration preservation/failure behavior.
+Tests use unittest and locked application dependencies. PostgreSQL tests create/drop uniquely named schemas; use a test database account with schema-creation permission. Telemetry/model calls are mocked. The live frontend test is separately opt-in.
 
 ```sh
 uv sync --locked
@@ -56,4 +87,4 @@ export TEST_DATABASE_URL='postgresql+asyncpg://user:password@127.0.0.1:5433/test
 DATABASE_URL="$TEST_DATABASE_URL" PYTHONPATH=src uv run --locked python -m unittest discover -s tests -v
 ```
 
-Without `TEST_DATABASE_URL`, only schema validation tests run; PostgreSQL tests are reported as skipped. GitHub Actions runs the full suite against PostgreSQL 17.
+Without `TEST_DATABASE_URL`, PostgreSQL tests are skipped. CI runs the full backend suite against PostgreSQL 17, including occurrence regressions, migration preservation, reusable case links, idempotent concurrent submissions, worker claims/leases, interrupted runs, reports, and partial evidence.

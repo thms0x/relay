@@ -1,17 +1,21 @@
-import re
 import json
-import httpx
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import datetime, timezone
 
+import httpx
 from langchain_core.tools import tool
 
 from sentinelops.investigator.prometheus import PrometheusClient
 from sentinelops.investigator.tempo import TempoClient
 
+
 def get_prometheus() -> PrometheusClient:
     import os
 
-    return PrometheusClient(base_url=os.getenv("PROMETHEUS_URL", "http://localhost:9090"))
+    return PrometheusClient(
+        base_url=os.getenv("PROMETHEUS_URL", "http://localhost:9090")
+    )
+
 
 @tool
 async def discover_metrics(prefix: str = "") -> str:
@@ -36,21 +40,19 @@ async def discover_label_values(label: str, metric: str) -> str:
     return json.dumps(values[:100])
 
 
-@tool
-async def query_prometheus(expression: str) -> str:
-    """Execute a read-only instant PromQL query."""
-    if len(expression) > 500:
-        return json.dumps({"error": "PromQL expression too long"})
+def make_instant_query_tool(at: datetime):
+    @tool
+    async def query_prometheus(expression: str) -> str:
+        """Execute an instant PromQL query at the investigation window end."""
+        if len(expression) > 500:
+            return json.dumps({"error": "PromQL expression too long"})
+        result = await get_prometheus().instant_query(expression, at=at)
+        return json.dumps(result[:20])
 
-    result = await get_prometheus().instant_query(expression)
+    return query_prometheus
 
-    return json.dumps(result[:20])
 
-def make_incident_query_tool(incident_time: datetime):
-    incident_time = incident_time.astimezone(timezone.utc)
-
-    start = incident_time - timedelta(minutes=5)
-    end = incident_time + timedelta(minutes=5)
+def make_window_query_tool(start: datetime, end: datetime):
 
     @tool
     async def query_incident_metrics(expression: str) -> str:
@@ -71,36 +73,36 @@ def make_incident_query_tool(incident_time: datetime):
         series = []
 
         for item in results[:10]:
-            series.append({
-                "metric": item["metric"],
-                "samples": [
-                    {
-                        "time_utc": datetime.fromtimestamp(
-                            float(timestamp), tz=timezone.utc
-                        ).isoformat(),
-                        "value": value,
-                    }
-                    for timestamp, value in item["values"][:25]
-                ],
-            })
+            series.append(
+                {
+                    "metric": item["metric"],
+                    "samples": [
+                        {
+                            "time_utc": datetime.fromtimestamp(
+                                float(timestamp), tz=timezone.utc
+                            ).isoformat(),
+                            "value": value,
+                        }
+                        for timestamp, value in item["values"][:25]
+                    ],
+                }
+            )
 
-        return json.dumps({
-            "query": expression,
-            "window_start": start.isoformat(),
-            "window_end": end.isoformat(),
-            "series": series,
-        })
+        return json.dumps(
+            {
+                "query": expression,
+                "window_start": start.isoformat(),
+                "window_end": end.isoformat(),
+                "series": series,
+            }
+        )
 
     return query_incident_metrics
 
 
-def make_tempo_tools(tempo: TempoClient, incident_time: datetime):
-    if incident_time.tzinfo is None:
-        raise ValueError("Incident time must be timezone-aware")
-
-    anchor = incident_time.astimezone(timezone.utc)
-    start = anchor - timedelta(minutes=5)
-    end = anchor + timedelta(minutes=5)
+def make_tempo_tools(tempo: TempoClient, start: datetime, end: datetime):
+    if start.tzinfo is None or end.tzinfo is None:
+        raise ValueError("Investigation window must be timezone-aware")
 
     # Private to this investigation; prevents arbitrary trace-ID lookups.
     allowed_trace_ids: set[str] = set()
@@ -129,10 +131,12 @@ def make_tempo_tools(tempo: TempoClient, incident_time: datetime):
                 limit=5,
             )
         except httpx.HTTPError as exc:
-            return json.dumps({
-                "error": "Tempo search failed",
-                "error_type": type(exc).__name__,
-            })
+            return json.dumps(
+                {
+                    "error": "Tempo search failed",
+                    "error_type": type(exc).__name__,
+                }
+            )
 
         traces = []
 
@@ -143,19 +147,23 @@ def make_tempo_tools(tempo: TempoClient, incident_time: datetime):
 
             allowed_trace_ids.add(trace_id.lower())
 
-            traces.append({
-                "trace_id": trace_id,
-                "root_service": item.get("rootServiceName"),
-                "root_name": item.get("rootTraceName"),
-                "duration_ms": item.get("durationMs"),
-            })
+            traces.append(
+                {
+                    "trace_id": trace_id,
+                    "root_service": item.get("rootServiceName"),
+                    "root_name": item.get("rootTraceName"),
+                    "duration_ms": item.get("durationMs"),
+                }
+            )
 
-        return json.dumps({
-            "query": traceql,
-            "window_start": start.isoformat(),
-            "window_end": end.isoformat(),
-            "traces": traces,
-        })
+        return json.dumps(
+            {
+                "query": traceql,
+                "window_start": start.isoformat(),
+                "window_end": end.isoformat(),
+                "traces": traces,
+            }
+        )
 
     @tool
     async def inspect_incident_trace(trace_id: str) -> str:
@@ -168,17 +176,17 @@ def make_tempo_tools(tempo: TempoClient, incident_time: datetime):
             return json.dumps({"error": "Invalid trace ID"})
 
         if trace_id.lower() not in allowed_trace_ids:
-            return json.dumps({
-                "error": "Search for this trace before inspecting it"
-            })
+            return json.dumps({"error": "Search for this trace before inspecting it"})
 
         try:
             trace = await tempo.get_trace(trace_id)
         except httpx.HTTPError as exc:
-            return json.dumps({
-                "error": "Trace retrieval failed",
-                "error_type": type(exc).__name__,
-            })
+            return json.dumps(
+                {
+                    "error": "Trace retrieval failed",
+                    "error_type": type(exc).__name__,
+                }
+            )
 
         spans = []
 
@@ -195,9 +203,7 @@ def make_tempo_tools(tempo: TempoClient, incident_time: datetime):
                     if name.endswith((" http send", " http receive")):
                         continue
 
-                    attrs = attributes_as_dict(
-                        span.get("attributes", [])
-                    )
+                    attrs = attributes_as_dict(span.get("attributes", []))
 
                     start_ns = int(span.get("startTimeUnixNano", 0))
                     end_ns = int(span.get("endTimeUnixNano", 0))
@@ -215,37 +221,43 @@ def make_tempo_tools(tempo: TempoClient, incident_time: datetime):
                             event_attrs = attributes_as_dict(
                                 event.get("attributes", [])
                             )
-                            exceptions.append({
-                                "type": event_attrs.get("exception.type"),
-                                "message": str(
-                                    event_attrs.get("exception.message", "")
-                                )[:160],
-                            })
+                            exceptions.append(
+                                {
+                                    "type": event_attrs.get("exception.type"),
+                                    "message": str(
+                                        event_attrs.get("exception.message", "")
+                                    )[:160],
+                                }
+                            )
 
-                    spans.append({
-                        "service": service,
-                        "name": name,
-                        "span_id": span.get("spanId"),
-                        "parent_span_id": span.get("parentSpanId"),
-                        "duration_ms": duration_ms,
-                        "http_status": (
-                            attrs.get("http.status_code")
-                            or attrs.get("http.response.status_code")
-                        ),
-                        "method": (
-                            attrs.get("http.method")
-                            or attrs.get("http.request.method")
-                        ),
-                        "route": attrs.get("http.route"),
-                        "span_status": span.get("status", {}),
-                        "exceptions": exceptions[:3],
-                    })
+                    spans.append(
+                        {
+                            "service": service,
+                            "name": name,
+                            "span_id": span.get("spanId"),
+                            "parent_span_id": span.get("parentSpanId"),
+                            "duration_ms": duration_ms,
+                            "http_status": (
+                                attrs.get("http.status_code")
+                                or attrs.get("http.response.status_code")
+                            ),
+                            "method": (
+                                attrs.get("http.method")
+                                or attrs.get("http.request.method")
+                            ),
+                            "route": attrs.get("http.route"),
+                            "span_status": span.get("status", {}),
+                            "exceptions": exceptions[:3],
+                        }
+                    )
 
-        return json.dumps({
-            "trace_id": trace_id,
-            "total_spans": len(spans),
-            "truncated": len(spans) > 25,
-            "spans": spans[:25],
-        })
+        return json.dumps(
+            {
+                "trace_id": trace_id,
+                "total_spans": len(spans),
+                "truncated": len(spans) > 25,
+                "spans": spans[:25],
+            }
+        )
 
     return [search_incident_traces, inspect_incident_trace]

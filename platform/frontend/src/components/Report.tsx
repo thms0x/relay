@@ -5,18 +5,18 @@ import { CopyButton } from './ui'
 
 export function Report({
   analysis,
-  incidentId,
+  runId,
   previous,
 }: {
   analysis: string
-  incidentId: string
+  runId: string
   previous: boolean
 }) {
   function download() {
     const url = URL.createObjectURL(new Blob([analysis], { type: 'text/markdown;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `sentinelops-${incidentId}.md`
+    link.download = `sentinelops-${runId}.md`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -59,7 +59,8 @@ export function Report({
         </Markdown>
       </div>
       <div className="report-footnote">
-        AI-generated analysis · Review findings against the cited evidence. Download to keep a copy.
+        AI-generated analysis · Review findings against the cited evidence. Reports and evidence are
+        saved to this investigation.
       </div>
     </section>
   )

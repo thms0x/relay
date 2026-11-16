@@ -1,61 +1,22 @@
 import asyncio
-import os
-import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
+from db_case import PostgreSQLCase
 from fastapi import FastAPI
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_alert_schemas import alert_payload
 
-from sentinelops.incidents.repository import IncidentRepository
-from sentinelops.incidents.schemas import AltertManagerAlert
-from sentinelops.incidents.service import IncidentService
-from sentinelops.models import Base, IncidentEventRecord, IncidentRecord
-
-DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+from sentinelops.alerts.repository import AlertRepository
+from sentinelops.alerts.schemas import AltertManagerAlert
+from sentinelops.alerts.service import AlertService
+from sentinelops.models import AlertEventRecord, Base
 
 
-@unittest.skipUnless(DATABASE_URL, "Set TEST_DATABASE_URL to run against PostgreSQL")
-class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.schema = f"test_alerts_{uuid4().hex}"
-        self.admin = create_async_engine(DATABASE_URL)
-        async with self.admin.begin() as connection:
-            await connection.execute(text(f'CREATE SCHEMA "{self.schema}"'))
-        self.engine = create_async_engine(
-            DATABASE_URL,
-            connect_args={"server_settings": {"search_path": self.schema}},
-        )
-        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
-        async with self.engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-
-    async def asyncTearDown(self):
-        await self.engine.dispose()
-        async with self.admin.begin() as connection:
-            await connection.execute(text(f'DROP SCHEMA "{self.schema}" CASCADE'))
-        await self.admin.dispose()
-
-    async def deliver(self, status="firing", received_at=None, **changes):
-        alert = AltertManagerAlert.model_validate(alert_payload(status, **changes))
-        async with self.sessions.begin() as session:
-            return await IncidentService(IncidentRepository(session)).process_alert(
-                alert, received_at
-            )
-
-    async def records(self):
-        async with self.sessions() as session:
-            return list((await session.scalars(select(IncidentRecord))).all())
-
-    async def events(self, incident_id):
-        async with self.sessions() as session:
-            return await IncidentRepository(session).list_events(incident_id)
-
+class AlertLifecycleTests(PostgreSQLCase):
     async def test_duplicate_deliveries_retain_identity_and_resolution_time(self):
         first_receipt = datetime.now(timezone.utc)
         opened, created = await self.deliver(received_at=first_receipt)
@@ -78,16 +39,14 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             repeated.last_received_at, first_receipt + timedelta(seconds=3)
         )
-        self.assertEqual(
-            repeated.alert_ended_at.isoformat(), "2026-11-15T10:05:00+00:00"
-        )
+        self.assertEqual(repeated.ended_at.isoformat(), "2026-11-15T10:05:00+00:00")
         events = await self.events(opened.id)
         self.assertEqual(
             [event.outcome for event in events],
             ["opened", "duplicate", "resolved", "duplicate"],
         )
-        self.assertEqual(events[0].alert_labels["service"], "checkout")
-        self.assertEqual(events[0].alert_annotations["summary"], "Errors increased")
+        self.assertEqual(events[0].labels["service"], "checkout")
+        self.assertEqual(events[0].annotations["summary"], "Errors increased")
 
     async def test_delayed_resolution_cannot_close_refiring(self):
         first, _ = await self.deliver()
@@ -99,7 +58,7 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(created)
         self.assertNotEqual(first.id, second.id)
         self.assertEqual(records[first.id].status, "resolved")
-        self.assertEqual(records[second.id].status, "open")
+        self.assertEqual(records[second.id].status, "firing")
         self.assertEqual((await self.events(first.id))[-1].outcome, "stale")
 
     async def test_resolved_before_firing_never_reopens_occurrence(self):
@@ -138,7 +97,7 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(created for _, created in results), 1)
         newer_id = results[-1][0].id
         self.assertNotEqual(first.id, newer_id)
-        self.assertEqual(records[newer_id].status, "open")
+        self.assertEqual(records[newer_id].status, "firing")
         self.assertEqual(len(await self.events(first.id)), 7)
         self.assertEqual(len(await self.events(newer_id)), 6)
 
@@ -147,7 +106,7 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
         older, _ = await self.deliver("resolved")
         self.assertNotEqual(newer.id, older.id)
         records = {record.id: record for record in await self.records()}
-        self.assertEqual(records[newer.id].status, "open")
+        self.assertEqual(records[newer.id].status, "firing")
         self.assertEqual(records[older.id].status, "resolved")
 
     async def test_overlapping_occurrences_resolve_independently(self):
@@ -156,16 +115,16 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.deliver("resolved")
         records = {record.id: record for record in await self.records()}
         self.assertEqual(records[older.id].status, "resolved")
-        self.assertEqual(records[newer.id].status, "open")
+        self.assertEqual(records[newer.id].status, "firing")
 
     async def test_conflicting_resolution_is_audited_without_rewriting_end(self):
         first, _ = await self.deliver("resolved")
         conflicting, _ = await self.deliver("resolved", endsAt="2026-11-15T10:06:00Z")
-        self.assertEqual(first.alert_ended_at, conflicting.alert_ended_at)
+        self.assertEqual(first.ended_at, conflicting.ended_at)
         self.assertEqual(first.resolved_at, conflicting.resolved_at)
         event = (await self.events(first.id))[-1]
         self.assertEqual(event.outcome, "stale")
-        self.assertNotEqual(event.alert_ended_at, conflicting.alert_ended_at)
+        self.assertNotEqual(event.ended_at, conflicting.ended_at)
 
     async def test_concurrent_duplicate_firings_create_one_incident(self):
         results = await asyncio.wait_for(
@@ -188,11 +147,11 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 20,
             )
-            incident_id = results[0][0].id
+            alert_id = results[0][0].id
             self.assertEqual(len({incident.id for incident, _ in results}), 1)
             records = {record.id: record for record in await self.records()}
-            self.assertEqual(records[incident_id].status, "resolved")
-            self.assertEqual(len(await self.events(incident_id)), 8)
+            self.assertEqual(records[alert_id].status, "resolved")
+            self.assertEqual(len(await self.events(alert_id)), 8)
 
     async def test_database_rejects_duplicate_occurrence_even_when_resolved(self):
         existing, _ = await self.deliver("resolved")
@@ -200,13 +159,13 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(IntegrityError):
                 await session.execute(
                     text(
-                        "INSERT INTO incidents (id, alert_fingerprint, title, service, "
-                        "severity, summary, status, created_at, alert_started_at, alert_ended_at, "
-                        "resolved_at, first_received_at, last_received_at, alert_labels, alert_annotations) "
-                        "SELECT :new_id, alert_fingerprint, title, service, "
-                        "severity, summary, status, created_at, alert_started_at, alert_ended_at, "
-                        "resolved_at, first_received_at, last_received_at, alert_labels, alert_annotations "
-                        "FROM incidents WHERE id = :existing_id"
+                        "INSERT INTO alerts (id, fingerprint, title, service, "
+                        "severity, summary, status, created_at, started_at, ended_at, "
+                        "resolved_at, first_received_at, last_received_at, labels, annotations) "
+                        "SELECT :new_id, fingerprint, title, service, "
+                        "severity, summary, status, created_at, started_at, ended_at, "
+                        "resolved_at, first_received_at, last_received_at, labels, annotations "
+                        "FROM alerts WHERE id = :existing_id"
                     ),
                     {"new_id": uuid4(), "existing_id": existing.id},
                 )
@@ -220,8 +179,8 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_webhook_validation_response_shape_and_event_endpoint(self):
         # Import the router only after a safe test DB URL is available.
+        from sentinelops.alerts.router import router
         from sentinelops.database import get_db
-        from sentinelops.incidents.router import router
 
         app = FastAPI()
         app.include_router(router)
@@ -249,22 +208,22 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["created"], 1)
-            self.assertEqual(len(response.json()["incidents"]), 2)
-            incident_id = response.json()["incidents"][0]["id"]
-            events = await client.get(f"/incidents/{incident_id}/events")
+            self.assertEqual(len(response.json()["alerts"]), 2)
+            alert_id = response.json()["alerts"][0]["id"]
+            events = await client.get(f"/alerts/{alert_id}/events")
             self.assertEqual(events.status_code, 200)
             self.assertEqual(len(events.json()), 2)
-            missing = await client.get(f"/incidents/{uuid4()}/events")
+            missing = await client.get(f"/alerts/{uuid4()}/events")
             self.assertEqual(missing.status_code, 404)
             resolved = await client.post(
                 "/webhooks/alertmanager",
                 json={"status": "resolved", "alerts": [alert_payload("resolved")]},
             )
-            self.assertEqual(resolved.json(), {"created": 0, "incidents": []})
+            self.assertEqual(resolved.json(), {"created": 0, "alerts": []})
 
     async def test_concurrent_reverse_order_batches_do_not_deadlock(self):
-        from sentinelops.incidents.router import receive_alert
-        from sentinelops.incidents.schemas import AlertManagerWebhook
+        from sentinelops.alerts.router import receive_alert
+        from sentinelops.alerts.schemas import AlertManagerWebhook
 
         async def batch(fingerprints):
             payload = AlertManagerWebhook(
@@ -277,7 +236,7 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
             async with self.sessions() as session:
                 result = await receive_alert(payload, session)
                 self.assertEqual(
-                    [incident.alert_fingerprint for incident in result["incidents"]],
+                    [incident.fingerprint for incident in result["alerts"]],
                     fingerprints,
                 )
                 return result
@@ -291,15 +250,13 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_incident_and_event_are_rolled_back_together(self):
         async with self.sessions() as session:
             async with session.begin():
-                await IncidentService(IncidentRepository(session)).process_alert(
+                await AlertService(AlertRepository(session)).process_alert(
                     AltertManagerAlert.model_validate(alert_payload())
                 )
                 await session.rollback()
         self.assertEqual(await self.records(), [])
         async with self.sessions() as session:
-            self.assertEqual(
-                list(await session.scalars(select(IncidentEventRecord))), []
-            )
+            self.assertEqual(list(await session.scalars(select(AlertEventRecord))), [])
 
     async def test_migration_preserves_legacy_rows_and_supports_new_lifecycle(self):
         await self.prepare_legacy_schema()
@@ -312,15 +269,15 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record.first_received_at, record.created_at)
             self.assertEqual(record.last_received_at, record.created_at)
             self.assertIsNone(record.resolved_at)
-            self.assertIsNone(record.alert_ended_at)
-        legacy = next(record for record in records if record.alert_started_at is None)
+            self.assertIsNone(record.ended_at)
+        legacy = next(record for record in records if record.started_at is None)
         resolved, _ = await self.deliver("resolved")
         newer, _ = await self.deliver(startsAt="2026-11-15T10:10:00Z")
         await self.deliver("resolved")
         records = {record.id: record for record in await self.records()}
-        self.assertEqual(records[legacy.id].status, "open")
+        self.assertEqual(records[legacy.id].status, "firing")
         self.assertEqual(records[resolved.id].status, "resolved")
-        self.assertEqual(records[newer.id].status, "open")
+        self.assertEqual(records[newer.id].status, "firing")
 
     async def test_migration_rejects_legacy_duplicates_without_losing_data(self):
         await self.prepare_legacy_schema(duplicate=True)
@@ -345,9 +302,10 @@ class AlertLifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(old_index)
 
     def migration_sql(self):
-        return (
-            Path(__file__).parents[1] / "migrations/001_alert_occurrences.sql"
-        ).read_text()
+        return "\n".join(
+            (Path(__file__).parents[1] / "migrations" / name).read_text()
+            for name in ("001_alert_occurrences.sql", "002_investigations.sql")
+        )
 
     async def prepare_legacy_schema(self, duplicate=False):
         async with self.engine.begin() as connection:

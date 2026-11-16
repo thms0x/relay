@@ -1,34 +1,33 @@
-import os
 import json
-from typing import Literal
+import os
 from datetime import datetime
+from typing import Literal
 
-from langchain_core.messages import SystemMessage, AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_groq import ChatGroq
-from langgraph.graph import START, END, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
 
-from sentinelops.investigator.prompts import REPORT_PROMPT, INVESTIGATION_PROMPT
+from sentinelops.investigator.prompts import INVESTIGATION_PROMPT, REPORT_PROMPT
 from sentinelops.investigator.tempo import TempoClient
 from sentinelops.investigator.tools import (
     discover_label_values,
     discover_metrics,
-    query_prometheus,
-    make_incident_query_tool,
-    make_tempo_tools
+    make_instant_query_tool,
+    make_tempo_tools,
+    make_window_query_tool,
 )
 
 
-def build_agent(incident_time: datetime):
+def build_agent(start: datetime, end: datetime, store):
     tempo = TempoClient(os.environ["TEMPO_URL"])
 
     tools = [
         discover_metrics,
         discover_label_values,
-        query_prometheus,
-        make_incident_query_tool(incident_time),
-        *make_tempo_tools(tempo, incident_time),
-
+        make_instant_query_tool(end),
+        make_window_query_tool(start, end),
+        *make_tempo_tools(tempo, start, end),
     ]
 
     model = ChatGroq(
@@ -38,17 +37,44 @@ def build_agent(incident_time: datetime):
         max_tokens=4096,
     )
 
+    def record_tool(original):
+        async def recorded(**arguments):
+            return await store.capture(
+                "tool", original.name, arguments, lambda: original.ainvoke(arguments)
+            )
+
+        return original.model_copy(update={"coroutine": recorded})
+
+    tools = [record_tool(item) for item in tools]
     model_with_tools = model.bind_tools(tools, parallel_tool_calls=False)
+    model_name = f"groq:{model.model_name}"
+
+    async def invoke(recorded_model, messages, stage):
+        step = await store.start_step("agent", stage, {"model": model_name})
+        try:
+            response = await recorded_model.ainvoke(messages)
+        except Exception as exc:
+            await store.finish_step(
+                step,
+                error={"type": type(exc).__name__, "message": "Model request failed"},
+            )
+            raise
+        usage = response.usage_metadata or {}
+        await store.metadata(model_name, usage)
+        await store.finish_step(step, result={"usage": usage, "model": model_name})
+        return response
 
     # Node 1: Investigate the evidence.
     async def investigate_node(state: MessagesState):
         messages = state["messages"]
 
-        response = await model_with_tools.ainvoke(
+        response = await invoke(
+            model_with_tools,
             [
                 SystemMessage(content=INVESTIGATION_PROMPT),
                 *messages,
-            ]
+            ],
+            "collect_evidence",
         )
 
         print(
@@ -89,7 +115,8 @@ def build_agent(incident_time: datetime):
             if isinstance(message, ToolMessage)
         ]
 
-        response = await model.ainvoke(
+        response = await invoke(
+            model,
             [
                 SystemMessage(content=REPORT_PROMPT),
                 HumanMessage(
@@ -99,7 +126,8 @@ def build_agent(incident_time: datetime):
                         f"{json.dumps(tool_results, default=str)}"
                     )
                 ),
-            ]
+            ],
+            "write_report",
         )
 
         if not isinstance(response.content, str) or not response.content.strip():

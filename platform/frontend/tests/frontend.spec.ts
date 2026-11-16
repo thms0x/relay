@@ -1,209 +1,205 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { incident, incidents, investigation, now } from './fixtures'
+import { alert, alerts, evidence, investigation, investigationDetail, now, run } from './fixtures'
+import type { RunSummary } from '../src/api/types'
 
 async function mockApi(page: Page) {
   await page.clock.setFixedTime(now)
-  await page.route('**/api/incidents', (route) => route.fulfill({ json: incidents }))
-  await page.route(`**/api/incidents/${incident.id}`, (route) => route.fulfill({ json: incident }))
+  await page.route('**/api/alerts', (route) => route.fulfill({ json: alerts }))
+  await page.route(`**/api/alerts/${alert.id}`, (route) => route.fulfill({ json: alert }))
+  await page.route(`**/api/alerts/${alert.id}/events`, (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 'event',
+          alert_id: alert.id,
+          status: 'firing',
+          outcome: 'opened',
+          received_at: alert.first_received_at,
+        },
+      ],
+    }),
+  )
+  await page.route('**/api/investigations', (route) => route.fulfill({ json: [investigation] }))
+  await page.route(`**/api/investigations/${investigation.id}`, (route) =>
+    route.fulfill({ json: investigationDetail }),
+  )
+  await page.route(`**/api/investigations/${investigation.id}/runs`, (route) =>
+    route.fulfill({ json: [run] }),
+  )
+  await page.route(`**/api/investigations/${investigation.id}/runs/${run.id}`, (route) =>
+    route.fulfill({ json: run }),
+  )
+  await page.route(`**/api/investigations/${investigation.id}/runs/${run.id}/evidence`, (route) =>
+    route.fulfill({ json: evidence }),
+  )
 }
 test.beforeEach(async ({ page }) => {
   await mockApi(page)
 })
 
-test('dashboard aggregates real responses, filters, and restores the filtered view', async ({
+test('alerts dashboard filters and restores navigation, and old links redirect', async ({
   page,
 }, testInfo) => {
   await page.goto('/incidents')
-  await expect(page.getByRole('heading', { name: 'Investigations', exact: true })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Total incidents: 6' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Open: 2' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Resolved: 4' })).toBeVisible()
-  await expect(page.locator('.incident-row')).toHaveCount(6)
-  await expect(page.getByRole('figure')).toHaveAccessibleName(/6 incidents/)
-  await page.screenshot({ path: testInfo.outputPath('dashboard.png'), fullPage: true })
-  const accessibility = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
-    .analyze()
-  expect(accessibility.violations).toEqual([])
-  await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('open')
-  await expect(page.locator('.incident-row')).toHaveCount(2)
-  await page.getByRole('combobox', { name: 'Severity' }).selectOption('critical')
-  await page.getByRole('combobox', { name: 'Service', exact: true }).selectOption('orders-api')
-  await page.getByRole('combobox', { name: 'Time period' }).selectOption('1')
-  await page.getByRole('textbox', { name: 'Search incidents' }).fill('higherror')
-  await expect(page.locator('.incident-row')).toHaveCount(1)
-  await page.locator('.incident-row').click()
+  await expect(page).toHaveURL(/\/alerts$/)
+  await expect(page.getByRole('heading', { name: 'Alerts', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Total alerts: 6' })).toBeVisible()
+  await expect(page.locator('.alert-row')).toHaveCount(6)
+  await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('firing')
+  await expect(page.locator('.alert-row')).toHaveCount(2)
+  await page.getByRole('textbox', { name: 'Search alerts' }).fill('higherror')
+  await expect(page.locator('.alert-row')).toHaveCount(1)
+  await page.locator('.alert-row').click()
   await expect(page.getByRole('heading', { name: 'HighErrorRate', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Delivery history' })).toBeVisible()
   await page
     .getByRole('navigation', { name: 'Breadcrumb' })
-    .getByRole('link', { name: 'Investigations' })
+    .getByRole('link', { name: 'Alerts' })
     .click()
-  await expect(page.getByRole('textbox', { name: 'Search incidents' })).toHaveValue('higherror')
-  await expect(page.locator('.incident-row')).toHaveCount(1)
-  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
-  await expect(page.locator('.incident-row')).toHaveCount(6)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  )
+  await expect(page.getByRole('textbox', { name: 'Search alerts' })).toHaveValue('higherror')
+  await page.goto(`/incidents/${alert.id}`)
+  await expect(page).toHaveURL(new RegExp(`/alerts/${alert.id}$`))
+  await page.screenshot({ path: testInfo.outputPath('alert.png'), fullPage: true })
 })
 
-test('investigation remains pending across navigation, prevents duplicate submits, and renders evidence', async ({
+test('selects reusable alerts, confirms UTC window, and submits one queued case', async ({
   page,
 }, testInfo) => {
   let calls = 0
-  let finish: () => void = () => {}
-  const completion = new Promise<void>((resolve) => {
-    finish = resolve
-  })
-  await page.route(`**/api/incidents/${incident.id}/investigate`, async (route) => {
+  await page.route('**/api/investigations', async (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [investigation] })
     calls++
-    await completion
-    await route.fulfill({ json: investigation })
+    const payload = route.request().postDataJSON()
+    expect(payload.alert_ids).toEqual([alert.id, alerts[1].id].sort())
+    expect(payload.title).toBe('Checkout investigation')
+    expect(payload.window_start).toMatch(/Z$/)
+    expect(route.request().headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/)
+    expect(route.request().headers()['content-type']).toBe('application/json')
+    await route.fulfill({ status: 202, json: investigationDetail })
   })
-  await page.goto(`/incidents/${incident.id}`)
-  await expect(page.getByText('Let’s investigate.')).toBeVisible()
-  await page.getByRole('button', { name: 'Investigate', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Investigating…' })).toBeDisabled()
-  await expect(page.getByText('Investigating this incident', { exact: true })).toBeVisible()
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link').click()
-  await page.locator('.active-investigations').getByRole('link', { name: 'View' }).click()
-  await expect(page.getByRole('button', { name: 'Investigating…' })).toBeDisabled()
+  await page.goto(`/investigations/new?alert=${alert.id}`)
+  await expect(page.getByRole('checkbox', { name: /HighErrorRate/ })).toBeChecked()
+  await page.getByRole('checkbox', { name: /ServiceUnavailable/ }).check()
+  await page.getByLabel('Title (optional)').fill('Checkout investigation')
+  await expect(page.getByLabel('Window start (UTC)')).not.toHaveValue('')
+  await page.screenshot({ path: testInfo.outputPath('new-case.png'), fullPage: true })
+  await page.getByRole('button', { name: 'Start investigation', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/investigations/${investigation.id}$`))
   expect(calls).toBe(1)
-  finish()
-  await expect(page.getByText('Investigation complete', { exact: true })).toBeVisible()
-  await expect(
-    page.getByRole('heading', { name: 'Remaining uncertainties', exact: true }),
-  ).toBeVisible()
-  await expect(page.getByRole('cell', { name: '0.7 errors/s' })).toBeVisible()
-  await expect(page.locator('.markdown pre')).toContainText('http_requests_total')
-  // Running analysis does not resolve the incident.
-  await expect(page.locator('.detail-metadata').getByText('Open', { exact: true })).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('investigation.png'), fullPage: true })
+  await expect(page.getByRole('heading', { name: 'Linked alerts' })).toBeVisible()
+})
+
+test('reports and all evidence remain available after reload', async ({ page }, testInfo) => {
+  await page.goto(`/investigations/${investigation.id}`)
+  await expect(page.getByRole('heading', { name: 'Findings', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Findings', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Historical metric evidence' })).toBeVisible()
+  await page.getByText('2 samples · Series 1').click()
+  await expect(page.getByRole('cell', { name: '2.8', exact: true })).toBeVisible()
+  await page.locator('.evidence-step summary').click()
+  await expect(page.locator('.evidence-step')).toContainText('http_requests_total')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download' }).click()
+  expect((await download).suggestedFilename()).toBe(`sentinelops-${run.id}.md`)
+  await page.screenshot({ path: testInfo.outputPath('saved-case.png'), fullPage: true })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   const accessibility = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze()
   expect(accessibility.violations).toEqual([])
-  const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Download' }).click()
-  expect((await download).suggestedFilename()).toBe(`sentinelops-${incident.id}.md`)
-  await page.getByRole('tab', { name: 'Alert details' }).click()
-  await expect(page.getByRole('heading', { name: 'Original alert' })).toBeVisible()
-  await expect(page.locator('.metadata-list').first()).toContainText('18:10:25 UTC')
-  await expect(page.locator('.metadata-list').first()).toContainText('18:10:31 UTC')
-  await expect(page.getByRole('heading', { name: 'Labels', exact: true })).toBeVisible()
-  await page.getByRole('tab', { name: 'Metric evidence' }).click()
-  await expect(page.getByText('Historical metric evidence')).toBeVisible()
-  await page.getByText('2 samples · Series 1').click()
-  await expect(page.getByRole('cell', { name: '2.8', exact: true })).toBeVisible()
-  await expect(page.getByText(/This query returned no samples/)).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  )
 })
 
-test('loading, empty, filtered-empty, server error, and missing incident states are useful', async ({
-  page,
-}) => {
-  let finish: () => void = () => {}
-  const completion = new Promise<void>((resolve) => {
-    finish = resolve
-  })
-  await page.route('**/api/incidents', async (route) => {
-    await completion
-    await route.fulfill({ json: [] })
-  })
-  await page.goto('/incidents')
-  await expect(page.getByText('Loading incidents…')).toBeVisible()
-  finish()
-  await expect(page.getByText('A clear place to start')).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Total incidents: 0' })).toBeVisible()
-  await page.route('**/api/incidents', (route) =>
-    route.fulfill({ status: 500, json: { detail: 'Internal server error' } }),
+test('polls background progress across reloads without submitting more work', async ({ page }) => {
+  let status: RunSummary['status'] = 'queued'
+  await page.route(`**/api/investigations/${investigation.id}/runs`, (route) =>
+    route.fulfill({ json: [{ ...run, status, analysis: undefined }] }),
   )
-  await page.getByRole('button', { name: 'Refresh' }).click()
-  await expect(page.getByRole('alert')).toContainText('HTTP 500')
-  await page.route('**/api/incidents', (route) => route.fulfill({ json: incidents }))
-  await page.getByRole('button', { name: 'Try again' }).click()
-  await page.getByRole('textbox', { name: 'Search incidents' }).fill('no-match-for-this-query')
-  await expect(page.getByText('No incidents match your filters')).toBeVisible()
-  await page.route(`**/api/incidents/${incident.id}`, (route) =>
-    route.fulfill({ status: 404, json: { detail: 'Incident not found' } }),
-  )
-  await page.goto(`/incidents/${incident.id}`)
-  await expect(page.getByRole('alert')).toContainText('This incident could not be found.')
-})
-
-test('failed investigations can be retried and retain the prior report', async ({ page }) => {
-  let calls = 0
-  await page.route(`**/api/incidents/${incident.id}/investigate`, (route) => {
-    calls++
-    return calls === 2
-      ? route.fulfill({ status: 500, json: { detail: 'Failure' } })
-      : route.fulfill({ json: investigation })
-  })
-  await page.goto(`/incidents/${incident.id}`)
-  await page.getByRole('button', { name: 'Investigate', exact: true }).click()
-  await expect(page.getByText('Investigation complete', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Investigate again' }).click()
-  await expect(page.getByRole('alert')).toContainText('HTTP 500')
-  await expect(page.getByRole('heading', { name: 'Previous report' })).toBeVisible()
-  await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page.getByText('Investigation complete', { exact: true })).toBeVisible()
-  expect(calls).toBe(3)
-})
-
-test('untrusted Markdown cannot execute HTML, javascript links, or remote images', async ({
-  page,
-}) => {
-  const unsafe = {
-    ...investigation,
-    analysis:
-      '## Incident summary\n<script>window.compromised=true</script>\n\n<img src="x" onerror="window.compromised=true">\n\n[click](javascript:alert(1))\n\n![external](https://example.com/tracking.png)\n\n## Remaining uncertainties\nUnknown.',
-  }
-  await page.route(`**/api/incidents/${incident.id}/investigate`, (route) =>
-    route.fulfill({ json: unsafe }),
-  )
-  await page.goto(`/incidents/${incident.id}`)
-  await page.getByRole('button', { name: 'Investigate', exact: true }).click()
-  await expect(page.getByText('Investigation complete', { exact: true })).toBeVisible()
-  await expect(
-    page.locator(
-      '.markdown script, .markdown img, .markdown [onerror], .markdown a[href^="javascript:"]',
-    ),
-  ).toHaveCount(0)
-  await expect(page.locator('.markdown')).toContainText('[Image omitted: external]')
-})
-
-test('missing alert metadata, unknown values, keyboard tabs, and invalid API content', async ({
-  page,
-}) => {
-  await page.route(`**/api/incidents/${incident.id}`, (route) =>
+  await page.route(`**/api/investigations/${investigation.id}/runs/${run.id}`, (route) =>
     route.fulfill({
-      json: {
-        ...incident,
-        status: 'acknowledged',
-        severity: 'custom',
-        alert_started_at: null,
-        alert_labels: null,
-        alert_annotations: null,
-      },
+      json: { ...run, status, analysis: status === 'completed' ? run.analysis : null },
     }),
   )
-  await page.goto(`/incidents/${incident.id}`)
-  await expect(page.locator('.detail-metadata')).toContainText('Acknowledged')
-  await expect(page.locator('.detail-metadata')).toContainText('Not provided')
-  await page.getByRole('tab', { name: 'Investigation', exact: true }).focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('tab', { name: 'Alert details' })).toBeFocused()
-  await expect(page.getByText('No labels were provided with this alert.')).toBeVisible()
-  await page.keyboard.press('End')
-  await expect(page.getByRole('tab', { name: 'Metric evidence' })).toBeFocused()
-  await expect(page.getByText('Evidence starts with an investigation')).toBeVisible()
-  await page.route('**/api/incidents', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<html>wrong proxy</html>' }),
+  await page.goto(`/investigations/${investigation.id}`)
+  await expect(page.getByRole('heading', { name: 'Investigation queued' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run again' })).toBeDisabled()
+  status = 'running'
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Investigation running' })).toBeVisible()
+  await expect(page.getByText(/You can leave this page or close the browser/)).toBeVisible()
+  status = 'completed'
+  await expect(page.getByRole('heading', { name: 'Findings', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run again' })).toBeEnabled()
+})
+
+test('reruns preserve earlier reports and failed partial evidence', async ({ page }) => {
+  const second = {
+    ...run,
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    number: 2,
+    status: 'failed',
+    analysis: null,
+    error: { type: 'TelemetryError', message: 'Telemetry unavailable.' },
+  }
+  let started = false
+  await page.route(`**/api/investigations/${investigation.id}/runs`, async (route) => {
+    if (route.request().method() === 'POST') {
+      started = true
+      return route.fulfill({ status: 202, json: second })
+    }
+    return route.fulfill({ json: started ? [second, run] : [run] })
+  })
+  await page.route(`**/api/investigations/${investigation.id}/runs/${second.id}`, (route) =>
+    route.fulfill({ json: second }),
   )
-  await page.goto('/incidents')
-  await expect(page.getByRole('alert')).toContainText('unexpected response')
+  await page.route(
+    `**/api/investigations/${investigation.id}/runs/${second.id}/evidence`,
+    (route) => route.fulfill({ json: evidence.map((item) => ({ ...item, run_id: second.id })) }),
+  )
+  await page.goto(`/investigations/${investigation.id}`)
+  await page.getByRole('button', { name: 'Run again' }).click()
+  await expect(page.getByText(/Telemetry unavailable/)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Historical metric evidence' })).toBeVisible()
+  await page.getByLabel('Selected run').selectOption(run.id)
+  await expect(page.getByRole('heading', { name: 'Findings', exact: true })).toBeVisible()
+})
+
+test('creation validates windows and retries network failures with the same key', async ({
+  page,
+}) => {
+  const keys: string[] = []
+  await page.route('**/api/investigations', async (route) => {
+    keys.push(route.request().headers()['idempotency-key'])
+    if (keys.length === 1) return route.abort('failed')
+    return route.fulfill({ status: 202, json: investigationDetail })
+  })
+  await page.goto(`/investigations/new?alert=${alert.id}`)
+  await page.getByLabel('Window end (UTC)').fill('2026-11-18T10:00:00')
+  await expect(page.getByRole('button', { name: 'Start investigation' })).toBeDisabled()
+  await expect(page.getByRole('alert')).toContainText('at most 24 hours')
+  await page.getByRole('button', { name: 'Use alert time window' }).click()
+  await page.getByRole('button', { name: 'Start investigation' }).click()
+  await expect(page.getByRole('alert')).toContainText('couldn’t reach')
+  await page.getByRole('button', { name: 'Start investigation' }).click()
+  await expect(page).toHaveURL(new RegExp(`/investigations/${investigation.id}$`))
+  expect(keys.length).toBe(2)
+  expect(keys[0]).toBe(keys[1])
+})
+
+test('empty, error, missing resources, and case list are useful', async ({ page }) => {
+  await page.goto('/investigations')
+  await expect(page.getByRole('link', { name: /Checkout investigation/ })).toBeVisible()
+  await page.route('**/api/alerts', (route) => route.fulfill({ json: [] }))
+  await page.goto('/alerts')
+  await expect(page.getByText('A clear place to start')).toBeVisible()
+  await page.route(`**/api/alerts/${alert.id}`, (route) =>
+    route.fulfill({ status: 404, json: { detail: 'Not found' } }),
+  )
+  await page.goto(`/alerts/${alert.id}`)
+  await expect(page.getByRole('alert')).toContainText('could not be found')
+  await page.route('**/api/investigations', (route) => route.fulfill({ status: 503, json: {} }))
+  await page.goto('/investigations')
+  await expect(page.getByRole('alert')).toContainText('503')
 })

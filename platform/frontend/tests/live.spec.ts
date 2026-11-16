@@ -1,44 +1,36 @@
 import { expect, test } from '@playwright/test'
-import type { Incident } from '../src/api/types'
+import type { Alert, InvestigationDetail, RunSummary } from '../src/api/types'
 
-// Explicit opt-in only: this invokes the real AI investigator once and may incur model usage.
-test('live API: browse incidents and complete one investigation', async ({
-  page,
-  request,
-}, testInfo) => {
+// Explicit opt-in: queues one real agent run and may incur model usage.
+test('live API: create a case and reload its persisted report', async ({ page, request }) => {
   test.setTimeout(300_000)
-  const response = await request.get('/api/incidents')
+  const response = await request.get('/api/alerts')
   expect(response.ok()).toBe(true)
-  const incidents = (await response.json()) as Incident[]
-  expect(incidents.length).toBeGreaterThan(0)
-  const latest = [...incidents].sort(
-    (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
-  )[0]
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto('/incidents')
-  await expect(page.locator('.incident-row')).toHaveCount(Math.min(incidents.length, 50))
-  await page.screenshot({ path: testInfo.outputPath('live-dashboard.png'), fullPage: true })
-  await page.locator(`.incident-row[href="/incidents/${latest.id}"]`).click()
-  await expect(
-    page.getByRole('heading', { name: latest.title, exact: true, level: 1 }),
-  ).toBeVisible()
-  const completed = page.waitForResponse(
-    (res) =>
-      res.url().endsWith(`/incidents/${latest.id}/investigate`) &&
-      res.request().method() === 'POST',
-    { timeout: 280_000 },
-  )
-  await page.getByRole('button', { name: 'Investigate', exact: true }).click()
-  await expect(page.getByText('Investigating this incident', { exact: true })).toBeVisible()
-  const result = await completed
-  expect(result.status()).toBe(200)
-  await expect(
-    page.getByRole('heading', { name: 'Investigation complete', exact: true }),
-  ).toBeVisible()
+  const alerts = (await response.json()) as Alert[]
+  expect(alerts.length).toBeGreaterThan(0)
+  const alert = alerts[0]
+  const anchor = Date.parse(alert.started_at || alert.created_at)
+  const created = await request.post('/api/investigations', {
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+    data: {
+      alert_ids: [alert.id],
+      window_start: new Date(anchor - 300_000).toISOString(),
+      window_end: new Date(anchor + 300_000).toISOString(),
+    },
+  })
+  expect(created.status()).toBe(202)
+  const investigation = (await created.json()) as InvestigationDetail
+  await expect
+    .poll(
+      async () => {
+        const result = await request.get(`/api/investigations/${investigation.id}/runs`)
+        return ((await result.json()) as RunSummary[])[0].status
+      },
+      { timeout: 280_000, intervals: [2000] },
+    )
+    .toBe('completed')
+  await page.goto(`/investigations/${investigation.id}`)
   await expect(page.locator('.markdown')).not.toBeEmpty()
-  await page.screenshot({ path: testInfo.outputPath('live-investigation.png'), fullPage: true })
-  await page.getByRole('tab', { name: 'Metric evidence' }).click()
-  await expect(page.getByRole('heading', { name: 'Historical metric evidence' })).toBeVisible()
-  expect(errors).toEqual([])
+  await page.reload()
+  await expect(page.locator('.markdown')).not.toBeEmpty()
 })

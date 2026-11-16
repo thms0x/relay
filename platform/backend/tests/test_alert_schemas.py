@@ -2,7 +2,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from sentinelops.incidents.schemas import AlertManagerWebhook, AltertManagerAlert
+from sentinelops.alerts.schemas import AlertManagerWebhook, AltertManagerAlert
 
 
 def alert_payload(status="firing", **changes):
