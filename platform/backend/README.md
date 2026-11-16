@@ -1,22 +1,32 @@
-# SentinelOps backend
+# Relay backend
 
 ## Docker
 
-The backend Compose stack builds the API and starts PostgreSQL. Configure model credentials in a local `.env` file; Compose injects that file at **runtime** through `env_file`. Do not pass credentials as Docker build arguments or add them to the Dockerfile. The frontend and observability services use the external `sentinelops-shared` network, which must already exist.
+The backend Compose stack builds the API and starts PostgreSQL. Configure model credentials in a local `.env` file; Compose injects that file at **runtime** through `env_file`. Do not pass credentials as Docker build arguments or add them to the Dockerfile. The frontend and observability services use the logical `relay-shared` network, mapped to the existing external `sentinelops-shared` network by default.
 
 ```sh
 cd platform/backend
 # First-time setup only, if the network does not exist:
-docker network create sentinelops-shared
+docker network create "${RELAY_NETWORK_NAME:-sentinelops-shared}"
 # Create your local .env with the model credentials required by the investigator.
 docker compose up --build -d
 ```
 
 The API listens on `http://127.0.0.1:8001`; `GET /health` checks the process. Database initialization and observability setup retain their existing workflows.
 
+### Upgrading from SentinelOps
+
+The Python package and CLI are now `relay`: use `uvicorn relay.main:app`, `python -m relay.init_db`, and `python -m relay.investigator.worker`. Update external launch commands that import the old package. API paths and database tables are unchanged by the rebrand; no database migration is required for this rename.
+
+Compose retains the PostgreSQL role `sentinelops_user`, database `sentinelops_db`, and physical volume `backend_sentinelops_data`. The legacy logical volume key `sentinelops_data` is also retained to match existing Compose volume labels. This keeps existing alerts, reports, and evidence accessible. If your previous Compose project used a different project name or volume, set `RELAY_DATA_VOLUME` to that existing volume before starting the stack. Do not point an existing installation at a new empty volume.
+
+All three stacks map `relay-shared` to the physical network selected by `RELAY_NETWORK_NAME` (default `sentinelops-shared`). For a new installation, you may set `RELAY_NETWORK_NAME=relay-shared` consistently in all three stacks and create that network first. `RELAY_DATA_VOLUME` can similarly select a new volume for a fresh installation. Keep existing physical storage names during upgrades.
+
+Rebuild/recreate the demo observability stack first to add `relay-prometheus` and `relay-tempo`, then the backend/worker, then the frontend. The old API and telemetry DNS aliases remain available for clients during the transition. The demo accepts `x-relay-test-failure: true` and the legacy header only when `ENABLE_FAILURE_INJECTION=true`.
+
 The build context is an allowlist: only the Dockerfile, ignore rules, dependency metadata, README, application source, and safe root-level `.env` examples are admitted. Secret-file patterns, host virtual environments, caches, and artifacts are also excluded inside the source tree. The Dockerfile separately copies only dependency metadata, README, and `src/`, so runtime configuration is never an image input. The image creates its own virtual environment from `uv.lock` and installs the project non-editably.
 
-The API runs as the dedicated `sentinelops` user (`10001:10001`). Application code and dependencies remain root-owned and readable; `/home/sentinelops` is writable for runtime libraries that need a home directory. No application write access to `/app` is required.
+The API runs as the dedicated `relay` user (`10001:10001`). Application code and dependencies remain root-owned and readable; `/home/relay` is writable for runtime libraries that need a home directory. No application write access to `/app` is required.
 
 ## Reproducible build inputs
 
@@ -56,18 +66,18 @@ Webhook validation retains the occurrence fix: only `firing`/`resolved` statuses
 
 ### Worker operation
 
-Compose starts `worker` from the same image as the API, using the same runtime model/telemetry configuration. Outside Compose, run `python -m sentinelops.investigator.worker` alongside the API. Each worker processes one job at a time; additional workers safely share the queue. Workers heartbeat every 15 seconds. When a worker claims work, it marks runs with heartbeats older than 90 seconds failed with `worker_interrupted`. Graceful shutdown also marks an in-flight run interrupted. Worker tokens fence late results from expired owners. Interrupted runs retain evidence and require an explicit rerun; model calls are not automatically replayed.
+Compose starts `worker` from the same image as the API, using the same runtime model/telemetry configuration. Outside Compose, run `python -m relay.investigator.worker` alongside the API. Each worker processes one job at a time; additional workers safely share the queue. Workers heartbeat every 15 seconds. When a worker claims work, it marks runs with heartbeats older than 90 seconds failed with `worker_interrupted`. Graceful shutdown also marks an in-flight run interrupted. Worker tokens fence late results from expired owners. Interrupted runs retain evidence and require an explicit rerun; model calls are not automatically replayed.
 
 Inspect worker logs and queued/running/failed run summaries when diagnosing progress. A stopped worker leaves new jobs queued until one is started. The API's `/health` endpoint remains a process check, not a worker/model availability check.
 
 ### Existing databases
 
-`sentinelops.init_db` creates the current schema for **new databases only**. Existing databases must apply the versioned migrations exactly once, with a backup and writers stopped. From this directory:
+`relay.init_db` creates the current schema for **new databases only**. Existing databases must apply the versioned migrations exactly once, with a backup and writers stopped. From this directory:
 
 ```sh
 docker compose stop backend worker
 # Back up before applying migrations:
-docker compose exec -T postgres pg_dump -U sentinelops_user -d sentinelops_db > sentinelops-before-investigations.sql
+docker compose exec -T postgres pg_dump -U sentinelops_user -d sentinelops_db > relay-before-investigations.sql
 # Apply 001 only if the occurrence migration has not already been applied:
 docker compose exec -T postgres psql -U sentinelops_user -d sentinelops_db -v ON_ERROR_STOP=1 < migrations/001_alert_occurrences.sql
 # Apply 002 after 001 has succeeded:

@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sentinelops.alerts.repository import AlertRepository
-from sentinelops.alerts.schemas import Alert, AlertEvent, AltertManagerAlert
-from sentinelops.models import AlertEventRecord, AlertRecord
+from relay.alerts.repository import AlertRepository
+from relay.alerts.schemas import Alert, AlertEvent, AltertManagerAlert
+from relay.models import AlertEventRecord, AlertRecord
 
 
 class AlertService:

@@ -1,7 +1,7 @@
 [project]
-name = "sentinelops"
+name = "relay"
 version = "0.1.0"
-description = "Add your description here"
+description = "Evidence-led AI investigations for on-call teams"
 readme = "README.md"
 authors = [
     { name = "Thomas R.", email = "thomasrafetseder@protonmail.com" }
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-sentinelops = "sentinelops:main"
+relay = "relay:main"
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]

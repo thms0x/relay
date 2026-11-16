@@ -74,8 +74,9 @@ services:
       - tempo_data:/var/tempo
     networks:
       default:
-      sentinelops-shared:
+      relay-shared:
         aliases: 
+          - relay-tempo
           - sentinelops-tempo
 
   grafana:
@@ -101,8 +102,9 @@ services:
         - prometheus_data:/prometheus
     networks:
       default: {}
-      sentinelops-shared: 
+      relay-shared:
         aliases:
+          - relay-prometheus
           - sentinelops-prometheus
 
   alertmanager:
@@ -114,10 +116,11 @@ services:
       - ./observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
     networks:
       - default
-      - sentinelops-shared
+      - relay-shared
 
 networks:
-  sentinelops-shared:
+  relay-shared:
+    name: ${RELAY_NETWORK_NAME:-sentinelops-shared}
     external: true
 
 volumes:

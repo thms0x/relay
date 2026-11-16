@@ -10,10 +10,10 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from test_alert_schemas import alert_payload
 
-from sentinelops.alerts.repository import AlertRepository
-from sentinelops.alerts.schemas import AltertManagerAlert
-from sentinelops.alerts.service import AlertService
-from sentinelops.models import AlertEventRecord, Base
+from relay.alerts.repository import AlertRepository
+from relay.alerts.schemas import AltertManagerAlert
+from relay.alerts.service import AlertService
+from relay.models import AlertEventRecord, Base
 
 
 class AlertLifecycleTests(PostgreSQLCase):
@@ -179,8 +179,8 @@ class AlertLifecycleTests(PostgreSQLCase):
 
     async def test_webhook_validation_response_shape_and_event_endpoint(self):
         # Import the router only after a safe test DB URL is available.
-        from sentinelops.alerts.router import router
-        from sentinelops.database import get_db
+        from relay.alerts.router import router
+        from relay.database import get_db
 
         app = FastAPI()
         app.include_router(router)
@@ -222,8 +222,8 @@ class AlertLifecycleTests(PostgreSQLCase):
             self.assertEqual(resolved.json(), {"created": 0, "alerts": []})
 
     async def test_concurrent_reverse_order_batches_do_not_deadlock(self):
-        from sentinelops.alerts.router import receive_alert
-        from sentinelops.alerts.schemas import AlertManagerWebhook
+        from relay.alerts.router import receive_alert
+        from relay.alerts.schemas import AlertManagerWebhook
 
         async def batch(fingerprints):
             payload = AlertManagerWebhook(

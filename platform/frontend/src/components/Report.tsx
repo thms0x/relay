@@ -16,7 +16,7 @@ export function Report({
     const url = URL.createObjectURL(new Blob([analysis], { type: 'text/markdown;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `sentinelops-${runId}.md`
+    link.download = `relay-${runId}.md`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }

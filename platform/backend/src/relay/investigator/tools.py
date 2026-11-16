@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 import httpx
 from langchain_core.tools import tool
 
-from sentinelops.investigator.prometheus import PrometheusClient
-from sentinelops.investigator.tempo import TempoClient
+from relay.investigator.prometheus import PrometheusClient
+from relay.investigator.tempo import TempoClient
 
 
 def get_prometheus() -> PrometheusClient:

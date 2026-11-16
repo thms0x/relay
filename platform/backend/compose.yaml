@@ -5,8 +5,8 @@ services:
       - "127.0.0.1:8001:8000"
     environment:
       DATABASE_URL: postgresql+asyncpg://sentinelops_user:local_dev_password@postgres:5432/sentinelops_db
-      PROMETHEUS_URL: http://sentinelops-prometheus:9090
-      TEMPO_URL: http://sentinelops-tempo:3200
+      PROMETHEUS_URL: http://relay-prometheus:9090
+      TEMPO_URL: http://relay-tempo:3200
     depends_on:
       postgres:
         condition: service_healthy
@@ -14,17 +14,18 @@ services:
       - .env
     networks:
       default: {}
-      sentinelops-shared:
+      relay-shared:
         aliases:
+          - relay-api
           - sentinelops-api
   worker:
     build: .
-    command: ["python", "-m", "sentinelops.investigator.worker"]
+    command: ["python", "-m", "relay.investigator.worker"]
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+asyncpg://sentinelops_user:local_dev_password@postgres:5432/sentinelops_db
-      PROMETHEUS_URL: http://sentinelops-prometheus:9090
-      TEMPO_URL: http://sentinelops-tempo:3200
+      PROMETHEUS_URL: http://relay-prometheus:9090
+      TEMPO_URL: http://relay-tempo:3200
     env_file:
       - .env
     depends_on:
@@ -32,7 +33,7 @@ services:
         condition: service_healthy
     networks:
       default: {}
-      sentinelops-shared: {}
+      relay-shared: {}
 
   postgres:
     image: postgres:17
@@ -51,8 +52,11 @@ services:
       retries: 5
 
 networks:
-  sentinelops-shared:
+  relay-shared:
+    name: ${RELAY_NETWORK_NAME:-sentinelops-shared}
     external: true
 
 volumes:
+  # Keep the logical key to match existing Compose volume labels.
   sentinelops_data:
+    name: ${RELAY_DATA_VOLUME:-backend_sentinelops_data}

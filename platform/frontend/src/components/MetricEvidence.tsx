@@ -9,7 +9,7 @@ export function MetricEvidence({ baseline }: { baseline?: Baseline }) {
       <div className="panel">
         <EmptyState title="Evidence starts with an investigation">
           Run an investigation to inspect the historical metric queries and samples returned by
-          SentinelOps.
+          Relay.
         </EmptyState>
       </div>
     )

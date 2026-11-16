@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sentinelops.investigator.tempo import TempoClient
+from relay.investigator.tempo import TempoClient
 
 
 def extract_attributes(attributes: list[dict]) -> dict:

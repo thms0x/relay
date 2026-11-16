@@ -1,10 +1,10 @@
-# SentinelOps Lite frontend
+# Relay frontend
 
 React, TypeScript, Vite, Tailwind CSS, React Router, Lucide, and `react-markdown` with GitHub-flavored Markdown. Fonts are served locally. All application data comes from the existing FastAPI service; synthetic data exists only in `tests/`.
 
 ## Run with Docker
 
-Start the existing backend stack first using its normal configuration. The frontend joins the existing external `sentinelops-shared` network and connects to the backend's `sentinelops-api:8000` alias.
+Start the existing backend stack first using its normal configuration. The frontend joins the logical `relay-shared` network (mapped to the existing external `sentinelops-shared` network by default) and connects to the backend's `relay-api:8000` alias. When upgrading, recreate the demo observability services and backend before starting the new frontend; see the [backend upgrade notes](../backend/README.md#upgrading-from-sentinelops).
 
 ```sh
 cd platform/frontend
@@ -13,14 +13,14 @@ docker compose up --build -d
 
 Open <http://localhost:8080>. No host Node.js installation is required. The multi-stage Dockerfile installs locked dependencies and builds with Node.js 24, then copies only the production assets into an Nginx runtime. Nginx serves the SPA and proxies `/api/*` to FastAPI without the `/api` prefix. This supports direct detail-page URLs and queued investigations. The existing 300-second upstream timeout remains compatible with other requests. Backend errors are passed through, and investigation POSTs are not retried automatically.
 
-The shared network must already exist, as required by the backend and demo Compose files. For first-time setup, create it once with `docker network create sentinelops-shared`. The frontend can start while the backend is unavailable; API requests then return a gateway error until it is reachable. Docker DNS is refreshed when the backend container is recreated. The container health check at `/healthz` checks the frontend server independently of backend availability.
+The shared network must already exist, as required by the backend and demo Compose files. For first-time setup, create it once with `docker network create "${RELAY_NETWORK_NAME:-sentinelops-shared}"`. To use a new physical network called `relay-shared`, set `RELAY_NETWORK_NAME=relay-shared` consistently in all three stacks. The frontend can start while the backend is unavailable; API requests then return a gateway error until it is reachable. Docker DNS is refreshed when the backend container is recreated. The container health check at `/healthz` checks the frontend server independently of backend availability.
 
 Compose settings can be supplied in the shell or in `platform/frontend/.env` (copy `.env.example` if useful):
 
-| Variable        | Default                       | Purpose                                                                                                                                 |
-| --------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `FRONTEND_PORT` | `8080`                        | Host port, bound to `127.0.0.1` like the backend.                                                                                       |
-| `BACKEND_URL`   | `http://sentinelops-api:8000` | Runtime upstream origin reachable from the frontend container; use a scheme, host, and optional port, without a path or trailing slash. |
+| Variable        | Default                 | Purpose                                                                                                                                 |
+| --------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `FRONTEND_PORT` | `8080`                  | Host port, bound to `127.0.0.1` like the backend.                                                                                       |
+| `BACKEND_URL`   | `http://relay-api:8000` | Runtime upstream origin reachable from the frontend container; use a scheme, host, and optional port, without a path or trailing slash. |
 
 For example, `FRONTEND_PORT=8081 docker compose up --build -d` changes the published port. `BACKEND_URL` is server-side runtime configuration; changing it recreates the container without rebuilding browser assets. The container always builds with the same-origin `/api` prefix. Local environment files, dependencies, and build/test output are excluded from the Docker context.
 
@@ -92,7 +92,7 @@ The Docker deployment above includes the production server and proxy. For other 
 Example location blocks inside an existing Nginx server (adjust the static root and upstream for your deployment):
 
 ```nginx
-root /srv/sentinelops/frontend/dist;
+root /srv/relay/frontend/dist;
 
 location /api/ {
     proxy_pass http://127.0.0.1:8001/;

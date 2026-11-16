@@ -5,10 +5,10 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
-from sentinelops.investigations.schemas import CreateInvestigation
-from sentinelops.investigator.agent import build_agent
-from sentinelops.investigator.service import investigate
-from sentinelops.investigator.tools import make_instant_query_tool
+from relay.investigations.schemas import CreateInvestigation
+from relay.investigator.agent import build_agent
+from relay.investigator.service import investigate
+from relay.investigator.tools import make_instant_query_tool
 
 
 class MemoryStore:
@@ -103,10 +103,8 @@ class InvestigatorTests(unittest.IsolatedAsyncioTestCase):
         )
         with (
             patch.dict("os.environ", {"TEMPO_URL": "http://tempo"}),
-            patch("sentinelops.investigator.agent.ChatGroq", Model),
-            patch(
-                "sentinelops.investigator.tools.get_prometheus", return_value=telemetry
-            ),
+            patch("relay.investigator.agent.ChatGroq", Model),
+            patch("relay.investigator.tools.get_prometheus", return_value=telemetry),
         ):
             result = await build_agent(start, end, store).ainvoke(
                 {"messages": [("human", "Investigate up")]}
@@ -143,13 +141,11 @@ class InvestigatorTests(unittest.IsolatedAsyncioTestCase):
                 {"PROMETHEUS_URL": "http://prometheus", "TEMPO_URL": "http://tempo"},
             ),
             patch(
-                "sentinelops.investigator.service.PrometheusClient",
+                "relay.investigator.service.PrometheusClient",
                 return_value=telemetry,
             ),
-            patch(
-                "sentinelops.investigator.service.TempoClient", return_value=telemetry
-            ),
-            patch("sentinelops.investigator.service.build_agent", return_value=Graph()),
+            patch("relay.investigator.service.TempoClient", return_value=telemetry),
+            patch("relay.investigator.service.build_agent", return_value=Graph()),
         ):
             result = await investigate(snapshot, store)
         self.assertEqual(result["analysis"], "Report")
@@ -168,9 +164,7 @@ class InvestigatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_instant_queries_use_window_end(self):
         telemetry = Telemetry()
         end = datetime(2026, 11, 15, 11, tzinfo=timezone.utc)
-        with patch(
-            "sentinelops.investigator.tools.get_prometheus", return_value=telemetry
-        ):
+        with patch("relay.investigator.tools.get_prometheus", return_value=telemetry):
             await make_instant_query_tool(end).ainvoke({"expression": "up"})
         self.assertEqual(telemetry.instant_at, end)
 

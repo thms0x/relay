@@ -10,9 +10,9 @@ ENV UV_NO_CACHE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
 
-RUN groupadd --system --gid 10001 sentinelops \
-    && useradd --system --uid 10001 --gid sentinelops \
-       --create-home --home-dir /home/sentinelops sentinelops
+RUN groupadd --system --gid 10001 relay \
+    && useradd --system --uid 10001 --gid relay \
+       --create-home --home-dir /home/relay relay
 
 WORKDIR /app
 
@@ -31,4 +31,4 @@ USER 10001:10001
 
 EXPOSE 8000
 
-CMD ["uvicorn", "sentinelops.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "relay.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from sentinelops.alerts.schemas import Alert
+from relay.alerts.schemas import Alert
 
 RunStatus = Literal["queued", "running", "completed", "failed"]
 

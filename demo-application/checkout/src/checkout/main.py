@@ -23,7 +23,10 @@ class OrderRequest(BaseModel):
 async def create_order(order: OrderRequest, request: Request):
     if (
         os.getenv("ENABLE_FAILURE_INJECTION") == "true"
-        and request.headers.get("x-sentinelops-test-failure") == "true"
+        and (
+            request.headers.get("x-relay-test-failure") == "true"
+            or request.headers.get("x-sentinelops-test-failure") == "true"
+        )
     ):
         raise HTTPException(
             status_code=503,

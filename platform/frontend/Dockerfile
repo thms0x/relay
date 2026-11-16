@@ -12,7 +12,7 @@ RUN npm run build
 
 FROM nginx:stable-alpine AS runtime
 
-ENV BACKEND_URL=http://sentinelops-api:8000
+ENV BACKEND_URL=http://relay-api:8000
 # Substitute only this setting; leave Nginx variables such as $uri untouched.
 ENV NGINX_ENVSUBST_FILTER=^BACKEND_URL$
 

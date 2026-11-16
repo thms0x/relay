@@ -113,18 +113,9 @@ figure {
   gap: 9px;
   flex-shrink: 0;
   font-weight: 740;
+  color: #101418;
   letter-spacing: -0.7px;
   font-size: 21px;
-}
-.lite-badge {
-  color: #375321;
-  background: #e4f5ae;
-  padding: 3px 7px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0;
-  margin-left: 3px;
 }
 .app-header nav {
   align-self: stretch;
@@ -1550,10 +1541,6 @@ td {
   .brand img {
     width: 27px;
     height: 27px;
-  }
-  .lite-badge {
-    font-size: 9px;
-    margin-left: 0;
   }
   .nav-link {
     font-size: 11px;

@@ -6,6 +6,12 @@ export function Layout() {
   const { pathname } = useLocation()
   const main = useRef<HTMLElement>(null)
   useEffect(() => {
+    const section = pathname.startsWith('/alerts')
+      ? 'Alerts'
+      : pathname === '/investigations/new'
+        ? 'New investigation'
+        : 'Investigations'
+    document.title = `${section} · Relay`
     window.scrollTo(0, 0)
     main.current?.focus()
   }, [pathname])
@@ -15,10 +21,9 @@ export function Layout() {
         Skip to content
       </a>
       <header className="app-header">
-        <Link to="/investigations" className="brand" aria-label="SentinelOps Lite home">
+        <Link to="/investigations" className="brand" aria-label="Relay home">
           <img src="/favicon.svg" width="31" height="31" alt="" />
-          <span>SentinelOps</span>
-          <span className="lite-badge">Lite</span>
+          <span>Relay</span>
         </Link>
         <nav aria-label="Main navigation">
           <NavLink to="/alerts" className="nav-link">
@@ -39,7 +44,7 @@ export function Layout() {
       <footer className="app-footer">
         <span>
           <span className="footer-mark" />
-          SentinelOps Lite
+          Relay
         </span>
         <span>AI-powered investigations. Evidence-led answers.</span>
         <span>All timestamps in UTC</span>

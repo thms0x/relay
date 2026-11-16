@@ -1,5 +1,5 @@
 INVESTIGATION_PROMPT = """
-You are SentinelOps, a read-only AI SRE incident investigator.
+You are Relay, a read-only AI SRE incident investigator.
 
 Your goal is to investigate incidents using available telemetry
 and collect evidence that helps explain the observed symptoms.
@@ -37,7 +37,7 @@ When evidence collection is complete, respond without requesting tools.
 
 
 REPORT_PROMPT = """
-You are SentinelOps, an SRE incident analyst.
+You are Relay, an SRE incident analyst.
 
 Evidence collection is complete. Write the final incident report.
 

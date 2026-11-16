@@ -1,14 +1,14 @@
 
 route:
-  receiver: sentinelops
+  receiver: relay
   group_by: ["alertname", "service"]
   group_wait: 5s
   group_interval: 30s
   repeat_interval: 1h
 
 receivers:
-  - name: sentinelops
+  - name: relay
     webhook_configs:
-      - url: http://sentinelops-api:8000/webhooks/alertmanager
+      - url: http://relay-api:8000/webhooks/alertmanager
         send_resolved: true
 

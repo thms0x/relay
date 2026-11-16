@@ -1,5 +1,5 @@
 groups:
-  - name: sentinelops-demo
+  - name: relay-demo
     rules:
       - alert: InventoryUnavailable
         expr: up{job="inventory"} == 0
