@@ -1,0 +1,43 @@
+# Deny by default: credentials, host environments, caches, tests, and artifacts
+# must never enter the Docker build context.
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!src/**
+
+# Also exclude local files if accidentally placed inside the source tree.
+**/.env
+**/.env.*
+**/.venv
+**/venv
+**/env
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.cache
+**/build
+**/dist
+**/node_modules
+**/*.log
+**/.git
+**/.aws
+**/.ssh
+**/secrets
+**/.secrets
+**/credentials
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+
+# Retain safe, root-level example configuration (never copied into the image).
+!.env.example
+!.env.*.example
+!.env.sample
