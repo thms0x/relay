@@ -1,4 +1,3 @@
-import { Sparkles } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useEffect, useRef } from 'react'
 
@@ -33,10 +32,6 @@ export function Layout() {
             Investigations
           </NavLink>
         </nav>
-        <div className="header-note">
-          <Sparkles size={14} />
-          <span>Clarity for your on-call.</span>
-        </div>
       </header>
       <main id="main" ref={main} tabIndex={-1}>
         <Outlet />
