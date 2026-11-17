@@ -106,10 +106,6 @@ export function Dashboard() {
     <div className="page dashboard-page">
       <div className="page-heading">
         <div>
-          <div className="eyebrow">
-            <span className="eyebrow-dot" />
-            YOUR ON-CALL, IN FOCUS
-          </div>
           <h1>Alerts</h1>
           <Link className="text-button" to="/investigations/new">
             Investigate selected alerts
