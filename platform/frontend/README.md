@@ -2,6 +2,92 @@
 
 React, TypeScript, Vite, Tailwind CSS, React Router, Lucide, and `react-markdown` with GitHub-flavored Markdown. Fonts are served locally. All application data comes from the existing FastAPI service; synthetic data exists only in `tests/`.
 
+## Architecture
+
+The browser renders pages and reads saved backend state. The backend worker executes investigations independently; see the [backend architecture and flows](../backend/README.md#architecture) for the queue and agent internals.
+
+```mermaid
+flowchart TD
+    entry["main.tsx: render App"] --> router["App.tsx: BrowserRouter + Layout"]
+    router --> alerts["/alerts and /alerts/:id<br/>Dashboard, AlertDetail"]
+    router --> cases["/investigations<br/>Investigations"]
+    router --> create["/investigations/new<br/>NewInvestigation"]
+    router --> detail["/investigations/:id<br/>InvestigationDetailPage → CaseContent"]
+    alerts --> reads["useResource(load)"]
+    create --> reads
+    detail --> reads
+    cases --> polling["usePollingResource(load)"]
+    detail --> polling
+    create --> writes["submit() → createInvestigation()"]
+    detail --> rerun["rerun() → startRun()"]
+    reads --> client["api/client.ts: request() → fetch()"]
+    polling --> client
+    writes --> client
+    rerun --> client
+    client --> proxy["/api/*<br/>Vite proxy in development<br/>Nginx proxy in Docker"]
+    proxy --> api["FastAPI<br/>/alerts, /investigations, nested runs/evidence"]
+```
+
+[`App.tsx`](src/App.tsx) maps URLs to pages. [`Investigations.tsx`](src/pages/Investigations.tsx) contains the investigation list, form, and detail components. [`api/client.ts`](src/api/client.ts) centralizes HTTP calls and turns network, HTTP, and unexpected-content errors into `ApiError`. With the default `/api` configuration, the proxy removes that prefix before forwarding to FastAPI.
+
+### Creating an investigation and rerunning it
+
+The form loads alerts with `useResource(listAlerts)`, derives an initial window with `defaultWindow()`, and validates that at least one alert is selected and the UTC window is positive and at most 24 hours.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Form as NewInvestigation
+    participant Client as api/client.ts
+    participant API as FastAPI via /api proxy
+    participant Detail as CaseContent
+
+    User->>Form: Select alerts/window and submit
+    Form->>Form: submit(event): validate, build payload, retain UUID key
+    Form->>Client: createInvestigation(payload, key)
+    Client->>API: POST /investigations + Idempotency-Key
+    API-->>Client: HTTP 202: saved case and queued run summary
+    Client-->>Form: InvestigationDetail
+    Form->>Detail: navigate(/investigations/:id)
+    Note over API,Detail: Separate backend worker executes the queued run
+    Detail->>Client: getInvestigation(id), listRuns(id)
+    Client->>API: GET case and run summaries
+    API-->>Client: Saved state
+    Client-->>Detail: Render linked alerts and run status
+    User->>Detail: Run again, when no run is active
+    Detail->>Detail: rerun(): retain UUID key
+    Detail->>Client: startRun(id, key)
+    Client->>API: POST /investigations/:id/runs + Idempotency-Key
+    API-->>Client: HTTP 202: new queued run summary
+    Client-->>Detail: RunSummary
+    Detail->>Detail: setParams({run: result.id}) selects new run
+```
+
+`submit()` reuses its key when the same payload is retried while the form remains mounted; a changed payload gets a new key. `rerun()` retains its key after an error and clears it after success. Neither the client nor polling automatically retries POST requests. Submission errors appear in `ErrorState`.
+
+### Reading progress, reports, and evidence
+
+The detail page selects the run from `?run=...`, or the newest run when that parameter is absent. Reports and evidence are fetched separately from run summaries.
+
+```mermaid
+flowchart TD
+    mount["CaseContent mounts"] --> caseRead["useResource(loadCase)<br/>getInvestigation(id)"]
+    mount --> poll["usePollingResource(loadRuns)<br/>listRuns(id)"]
+    poll --> summaries["Saved run summaries"]
+    summaries --> selectRun["Select URL run ID or newest run"]
+    selectRun --> runRead["useResource(loadRun, status)<br/>getRun(id, selected)"]
+    selectRun --> evidenceRead["useResource(loadEvidence, status + heartbeat_at)<br/>getEvidence(id, selected)"]
+    runRead --> report["Render Report Markdown and model usage"]
+    evidenceRead --> metrics["baselinesFromEvidence() → MetricEvidence"]
+    evidenceRead --> raw["Expandable saved step arguments/results/errors"]
+    caseRead --> linked["Title, fixed window, linked alerts"]
+    summaries --> badge["Queued/running/completed/failed status"]
+    summaries --> delay["Wait 2 seconds after request settles"]
+    delay --> poll
+```
+
+Changing the selected run reloads its report and evidence. A status change refreshes both reads; a heartbeat change also refreshes evidence. [`use-polling-resource.ts`](src/hooks/use-polling-resource.ts) keeps the last successful data if a poll fails and continues polling while mounted, including after completion. [`use-resource.ts`](src/hooks/use-resource.ts) supports explicit reloads. Both hooks abort outstanding reads on cleanup; the polling hook also clears its timer. Closing the page leaves backend work running, and reopening it reads the persisted results.
+
 ## Run with Docker
 
 Start the existing backend stack first using its normal configuration. The frontend joins the logical `relay-shared` network (mapped to the existing external `sentinelops-shared` network by default) and connects to the backend's `relay-api:8000` alias. When upgrading, recreate the demo observability services and backend before starting the new frontend; see the [backend upgrade notes](../backend/README.md#upgrading-from-sentinelops).

@@ -1,5 +1,134 @@
 # Relay backend
 
+## Architecture
+
+Relay has two application processes sharing PostgreSQL: FastAPI accepts requests and saves queued runs; the worker claims and executes them. The frontend reads the stored progress and results. See the [frontend architecture and flows](../frontend/README.md#architecture) for the browser side.
+
+```mermaid
+flowchart TD
+    browser["Frontend / API client"] --> api
+    alertmanager["Alertmanager"] -->|"Webhook"| api
+    subgraph apiProcess["API process"]
+        api["FastAPI: relay.main.app<br/>Alert and investigation routers/services"]
+    end
+    api -->|"Save alerts, queue runs, read results"| db[("PostgreSQL<br/>Alerts, cases, runs, evidence")]
+    subgraph workerProcess["Worker process"]
+        worker["worker.main() → process_one()"]
+        worker --> investigate["investigator.service.investigate()"]
+        investigate --> agent["build_agent().ainvoke()<br/>LangGraph + ChatGroq"]
+    end
+    worker -->|"claim_run() / RunStore<br/>Claim jobs and save progress/results"| db
+    investigate --> prometheus["Prometheus: rules and metrics"]
+    investigate --> tempo["Tempo: traces"]
+    agent --> prometheus
+    agent --> tempo
+    agent --> groq["Groq model API"]
+```
+
+[`main.py`](src/relay/main.py) registers the alert and investigation routers. FastAPI injects an `AsyncSession` through [`get_db()`](src/relay/database.py). Alert writes use a repository; investigation services and read handlers use SQLAlchemy directly. The table definitions are in [`models.py`](src/relay/models.py): `alerts` and `alert_events` retain occurrences and delivery history; `investigations` and `investigation_alerts` retain cases and their alert links; `investigation_runs` stores queued work and results; `investigation_evidence` stores collection steps. A case links existing alerts, has many runs, and each run has its own evidence.
+
+### Receiving alerts
+
+[`receive_alert()`](src/relay/alerts/router.py) processes the webhook in a transaction. It saves alert lifecycle changes and delivery history; creating an investigation is a separate user action.
+
+```mermaid
+flowchart TD
+    hook["POST /webhooks/alertmanager"] --> validate["FastAPI validates AlertManagerWebhook<br/>Depends(get_db) supplies session"]
+    validate --> receive["receive_alert()<br/>Begin transaction; sort batch for lock ordering"]
+    receive --> process["For each delivery:<br/>AlertService.process_alert()"]
+    process --> insert["AlertRepository.insert_if_absent()<br/>Occurrence key: fingerprint + started_at"]
+    insert --> exists{"Occurrence already exists?"}
+    exists -->|"Yes"| lock["get_occurrence_for_update()"]
+    exists -->|"No"| opened["Use newly inserted occurrence"]
+    lock --> lifecycle["Apply firing/resolved lifecycle rules<br/>Classify duplicate or stale delivery"]
+    opened --> lifecycle
+    lifecycle --> event["AlertRepository.add_event()<br/>Retain delivery and outcome"]
+    event --> commit["After all deliveries: commit transaction"]
+    commit --> reply["Return created count and firing alerts<br/>in original payload order"]
+```
+
+[`AlertService.process_alert()`](src/relay/alerts/service.py) ensures a resolved occurrence cannot be reopened by a stale firing delivery. [`AlertRepository`](src/relay/alerts/repository.py) handles inserts, row locks, updates, and event persistence. `GET /alerts` follows `list_alerts()` → `AlertService.list_alerts()` → `AlertRepository.list_alerts()`; investigation list reads follow the separate flow below.
+
+### From the router to a queued run
+
+The investigation router uses `APIRouter(prefix="/investigations")`. Thus `@router.post("")` registers `POST /investigations`, and `@router.get("")` registers `GET /investigations`. The decorator registers the handler; the calls inside that handler perform the work.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Router as investigations/router.py
+    participant Service as InvestigationService
+    participant DB as PostgreSQL
+    participant Worker as Separate worker process
+
+    Client->>Router: POST /investigations + payload + Idempotency-Key
+    Note over Router: create() handler receives validated payload and get_db session
+    Router->>DB: Begin transaction
+    Router->>Service: create(payload, request_key)
+    Service->>DB: Lock request key and check alerts/idempotency
+    Service->>DB: Insert case and investigation_alerts links
+    Service->>Service: queue_run(record, alerts, request_key)
+    Service->>DB: Insert queued run with immutable input_snapshot
+    Service-->>Router: InvestigationRecord
+    Router->>Service: representation(record, detail=True)
+    Service->>DB: Read latest run and linked alerts
+    Service-->>Router: InvestigationDetail
+    Router->>DB: Commit transaction
+    Router-->>Client: HTTP 202 + Location header
+    Note over DB,Worker: Once committed, the run is available for claiming
+    Worker->>DB: claim_run(): lock queued row with SKIP LOCKED
+    DB-->>Worker: Run snapshot and worker token after committing running state
+    Worker->>Worker: investigate(input_snapshot, store)
+    Worker->>DB: RunStore: persist evidence, progress, final report/status
+    Client->>Router: GET /investigations
+    Router->>DB: list_investigations(): select cases
+    Router->>Service: representation(record) for each case
+    Service->>DB: Read latest run summary
+    Service-->>Router: Investigation summaries
+    Router-->>Client: HTTP 200: saved cases and latest-run summaries
+```
+
+The successful new-case path is shown above. A repeated key with the same input returns the existing case; a conflicting key returns HTTP 409. [`InvestigationService.create()`](src/relay/investigations/service.py) calls `queue_run()`, which saves the selected alerts and fixed window into the run snapshot. The handler commits before returning HTTP 202. The worker can claim the row as soon as that commit completes, even before the response reaches the client.
+
+For a rerun, the [`rerun()` route](src/relay/investigations/router.py) calls `InvestigationService.rerun()` → `queue_run()` in a transaction. It retains the case membership/window and snapshots the latest linked alert state. An already active run causes HTTP 409. Read handlers such as `list_investigations()`, `list_runs()`, `get_run()`, and `get_evidence()` return saved data; they never invoke the agent. Run/evidence reads check that the requested run belongs to the investigation.
+
+### Worker execution and agent function calls
+
+[`worker.main()`](src/relay/investigator/worker.py) repeatedly calls `process_one()`. Each worker executes one run at a time. [`claim_run()`](src/relay/investigations/jobs.py) locks the oldest queued row with `FOR UPDATE SKIP LOCKED`, sets it running with an ownership token, and commits before external calls begin. If no job is available, the worker waits up to two seconds before checking again.
+
+```mermaid
+flowchart TD
+    main["worker.main()"] --> process["process_one()"]
+    process --> claim["claim_run()"]
+    claim --> found{"Queued run claimed?"}
+    found -->|"No"| wait["Wait up to 2 seconds"]
+    wait --> process
+    found -->|"Yes"| store["Create RunStore(run.id, worker_token)"]
+    store --> heartbeat["keep_alive(): RunStore.heartbeat()<br/>Every 15 seconds while running"]
+    store --> service["investigate(run.input_snapshot, store)"]
+    service --> rules["store.capture(): PrometheusClient.get_alert_rule()<br/>For selected alert names"]
+    rules --> baseline["collect_baseline()<br/>Request rate, 5xx rate, p95 latency per service"]
+    baseline --> traces["collect_trace_evidence()<br/>Search errors; fall back to service traces if empty<br/>Retrieve up to 3 matching traces per service"]
+    traces --> context["Build compact context from snapshot and evidence"]
+    context --> agentGraph["build_agent(start, end, store).ainvoke()"]
+    agentGraph --> node["investigate_node() → invoke(model_with_tools)"]
+    node --> route{"route_investigation(): tool calls?"}
+    route -->|"Yes"| tools["ToolNode → recorded() wrapper<br/>store.capture() → original.ainvoke(arguments)"]
+    tools --> node
+    route -->|"No"| report["report_node() → invoke(model)<br/>Write report without tools"]
+    report --> result["Validate nonempty report; return analysis"]
+    result --> finish["process_one(): RunStore.finish(analysis=...)<br/>Save report; mark completed"]
+    service -.->|"Uncaught exception"| failed["process_one(): RunStore.finish(error=...)<br/>Mark failed; retain collected evidence"]
+    finish --> process
+    failed --> process
+```
+
+[`investigate()`](src/relay/investigator/service.py) first collects historical evidence for the selected services and observation window. [`collect_trace_evidence()`](src/relay/investigator/trace_evidence.py) searches HTTP 4xx/5xx or error-status spans, then searches all service traces only if the error search succeeds with no matches. Alert-rule and trace HTTP/value errors are recorded and tolerated; baseline failures propagate to the worker.
+
+[`build_agent()`](src/relay/investigator/agent.py) creates a LangGraph loop with metric discovery, Prometheus query, and Tempo search/inspection tools. `record_tool()` wraps each tool in `recorded()` to persist its execution. `route_investigation()` chooses between another tool round and `report_node()`. The graph has a 25-step recursion limit. Rejected agent queries with HTTP 400/422 are recorded and returned as `query_rejected` feedback so the model can revise them; other uncaught failures propagate.
+
+[`RunStore.capture()`](src/relay/investigations/jobs.py) calls `start_step()` → the external operation → `finish_step()` and commits the step before and after the operation. Model calls use `start_step()`/`finish_step()` plus `metadata()` to save usage. The heartbeat task runs alongside the investigation and is stopped when it ends. Each queue check marks runs with heartbeats older than 90 seconds as failed; ownership checks prevent a worker that lost its lease from writing late results. `process_one()` handles graceful interruption and failures while preserving saved evidence.
+
 ## Docker
 
 The backend Compose stack builds the API and starts PostgreSQL. Configure model credentials in a local `.env` file; Compose injects that file at **runtime** through `env_file`. Do not pass credentials as Docker build arguments or add them to the Dockerfile. The frontend and observability services use the logical `relay-shared` network, mapped to the existing external `sentinelops-shared` network by default.
@@ -48,17 +177,17 @@ The worker uses PostgreSQL as its queue; no additional queue dependency is requi
 
 ### API
 
-| Request | Behavior |
-| --- | --- |
-| `POST /webhooks/alertmanager` | Save alerts/events; return `{created, alerts}` for firing deliveries in payload order. |
-| `GET /alerts`, `GET /alerts/{id}` | Read stored alert occurrences. |
-| `GET /alerts/{id}/events` | Read delivery history. |
-| `POST /investigations` | Create a case and queue its first run atomically; HTTP 202 and a Location header. |
-| `GET /investigations`, `GET /investigations/{id}` | Read cases with latest-run summaries; details include linked alerts. |
-| `GET /investigations/{id}/runs` | Read run summaries, newest first. |
-| `POST /investigations/{id}/runs` | Queue another run; HTTP 202, or 409 if another run is active. |
-| `GET /investigations/{id}/runs/{run_id}` | Read the saved report, input snapshot, model, and usage. |
-| `GET /investigations/{id}/runs/{run_id}/evidence` | Read ordered evidence, including partially collected evidence from failed runs. |
+| Request                                           | Behavior                                                                               |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `POST /webhooks/alertmanager`                     | Save alerts/events; return `{created, alerts}` for firing deliveries in payload order. |
+| `GET /alerts`, `GET /alerts/{id}`                 | Read stored alert occurrences.                                                         |
+| `GET /alerts/{id}/events`                         | Read delivery history.                                                                 |
+| `POST /investigations`                            | Create a case and queue its first run atomically; HTTP 202 and a Location header.      |
+| `GET /investigations`, `GET /investigations/{id}` | Read cases with latest-run summaries; details include linked alerts.                   |
+| `GET /investigations/{id}/runs`                   | Read run summaries, newest first.                                                      |
+| `POST /investigations/{id}/runs`                  | Queue another run; HTTP 202, or 409 if another run is active.                          |
+| `GET /investigations/{id}/runs/{run_id}`          | Read the saved report, input snapshot, model, and usage.                               |
+| `GET /investigations/{id}/runs/{run_id}/evidence` | Read ordered evidence, including partially collected evidence from failed runs.        |
 
 Both creation endpoints require an `Idempotency-Key` header containing a UUID. Creating a case accepts `alert_ids`, optional `title` (1–255 characters), `window_start`, and `window_end`. Times must include a timezone and define a positive window of at most 24 hours. Multiple services use the same window; instant queries are anchored at its end. List/run-summary endpoints omit evidence bodies and report text.
 
