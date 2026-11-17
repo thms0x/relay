@@ -23,11 +23,6 @@
 body {
   margin: 0;
   min-width: 320px;
-  background:
-    radial-gradient(ellipse at 8% 12%, #dff3dc80, transparent 35%),
-    radial-gradient(ellipse at 95% 20%, #d9e8fc8c, transparent 40%),
-    radial-gradient(ellipse at 12% 100%, #eff3bd75, transparent 35%), #f7f7f4;
-  background-attachment: fixed;
 }
 button,
 a,
@@ -84,15 +79,10 @@ figure {
   color: #242a26;
 }
 .app-shell {
-  max-width: 1376px;
-  margin: 30px auto;
-  min-height: calc(100vh - 60px);
-  border: 1px solid #fff;
-  border-radius: 22px;
-  background: #ffffffc9;
-  box-shadow:
-    0 16px 70px #2c49380a,
-    0 2px 10px #2c493805;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #fff;
   display: flex;
   flex-direction: column;
 }
@@ -105,7 +95,6 @@ figure {
   border-bottom: 1px solid #e9ece6;
   background: linear-gradient(110deg, #ffffffb3, #f9fcf7a8, #eef4fc91);
   backdrop-filter: blur(12px);
-  border-radius: 22px 22px 0 0;
 }
 .brand {
   display: inline-flex;
@@ -138,14 +127,6 @@ figure {
   bottom: -1px;
   left: 0;
   right: 0;
-}
-.header-note {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: #697467;
-  margin-left: auto;
-  font-size: 12px;
 }
 main {
   flex: 1;
@@ -671,7 +652,7 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  color: #737c6e;
+  color: #69716c;
   font-size: 10px;
 }
 .app-footer > span:first-child {
@@ -1377,18 +1358,8 @@ td {
 }
 
 @media (min-width: 1500px) {
-  .app-shell {
-    margin-top: 45px;
-    min-height: calc(100vh - 90px);
-  }
   .page {
     padding: 42px 48px;
-  }
-}
-@media (max-width: 1439px) {
-  .app-shell {
-    margin: 24px;
-    min-height: calc(100vh - 48px);
   }
 }
 @media (max-width: 1100px) {
@@ -1427,19 +1398,10 @@ td {
   }
 }
 @media (max-width: 800px) {
-  .app-shell {
-    margin: 14px;
-    min-height: calc(100vh - 28px);
-    border-radius: 16px;
-  }
   .app-header {
     height: 70px;
     padding: 0 24px;
     gap: 30px;
-    border-radius: 16px 16px 0 0;
-  }
-  .header-note {
-    display: none;
   }
   .page {
     padding: 27px 24px;
@@ -1521,16 +1483,9 @@ td {
   }
 }
 @media (max-width: 540px) {
-  .app-shell {
-    margin: 0;
-    min-height: 100vh;
-    border-radius: 0;
-    border: 0;
-  }
   .app-header {
     height: 65px;
     padding: 0 19px;
-    border-radius: 0;
     gap: 0;
     justify-content: space-between;
   }
