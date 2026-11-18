@@ -205,6 +205,24 @@ The agent receives the search scope (`error_traces` or `service_traces`), sample
 
 Compose starts `worker` from the same image as the API, using the same runtime model/telemetry configuration. Outside Compose, run `python -m relay.investigator.worker` alongside the API. Each worker processes one job at a time; additional workers safely share the queue. Workers heartbeat every 15 seconds. When a worker claims work, it marks runs with heartbeats older than 90 seconds failed with `worker_interrupted`. Graceful shutdown also marks an in-flight run interrupted. Worker tokens fence late results from expired owners. Interrupted runs retain evidence and require an explicit rerun; model calls are not automatically replayed.
 
+```mermaid
+flowchart TD
+    queued["queued: queue_run() saves an input snapshot"] --> claim["claim_run(): lock the oldest queued row with SKIP LOCKED"]
+    claim --> running["running: assign worker_token; process_one() calls investigate()"]
+    running --> capture["RunStore.capture(): start_step() → operation() → finish_step()"]
+    capture --> running
+    running --> heartbeat["RunStore.heartbeat() every 15 seconds"]
+    heartbeat --> running
+    running --> outcome{"Investigation outcome"}
+    outcome -->|"Report"| completed["RunStore.finish(analysis=...): completed"]
+    outcome -->|"Error or shutdown"| failed["RunStore.finish(error=...): failed; keep evidence"]
+    running -.->|"Heartbeat older than 90 seconds at next claim_run()"| expired["failed: worker_interrupted; keep evidence"]
+    failed --> rerun["Explicit rerun() creates a new queued run"]
+    expired --> rerun
+```
+
+Every `RunStore` write calls `locked_run()` to verify the run is still `running` and the worker token matches. If the check fails, it raises `LeaseLost` and the old worker cannot save a late result.
+
 Inspect worker logs and queued/running/failed run summaries when diagnosing progress. A stopped worker leaves new jobs queued until one is started. The API's `/health` endpoint remains a process check, not a worker/model availability check.
 
 ### Existing databases
