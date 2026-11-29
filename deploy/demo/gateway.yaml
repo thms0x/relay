@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: gateway
-          image: relay-demo-gateway:dev
+          image: ghcr.io/thms0x/relay-demo-gateway@sha256:e6bf85e9323b9be22a74d9c38756a33a143be66df11cabd1f7a7e3f944a047e6
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000

@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: inventory-init
+  name: inventory-init-fd29476
 spec:
   backoffLimit: 6
   template:
@@ -16,7 +16,7 @@ spec:
             - until pg_isready -h postgres -p 5432; do sleep 2; done
       containers:
         - name: init
-          image: relay-demo-inventory:dev
+          image: ghcr.io/thms0x/relay-demo-inventory@sha256:29eaf10bd093d9d7cdfbd1103e5514be6927d1c09a5c6f058fd777c74b1e30b4
           imagePullPolicy: IfNotPresent
           command:
             - python
