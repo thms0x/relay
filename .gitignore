@@ -30,6 +30,7 @@ coverage.xml
 !.env.*.example
 !.env.sample
 /.aws/
+/.secrets/
 
 # Runtime output
 *.log

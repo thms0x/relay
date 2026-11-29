@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: relay-worker
+  template:
+    metadata:
+      labels:
+        app: relay-worker
+    spec:
+      containers:
+        - name: worker
+          image: relay-backend:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "relay.investigator.worker"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: relay-db
+                  key: DATABASE_URL
+            - name: PROMETHEUS_URL
+              value: http://prometheus.relay-demo.svc.cluster.local:9090
+            - name: TEMPO_URL
+              value: http://tempo.relay-demo.svc.cluster.local:3200
+          envFrom:
+            - secretRef:
+                name: relay-agent
