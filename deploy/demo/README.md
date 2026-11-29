@@ -2,8 +2,9 @@
 
 These manifests run the demo application and its inventory database in the
 `relay-demo` namespace. They use local `:dev` images and disable trace export
-until an OpenTelemetry collector is reachable from the cluster. Prometheus and
-Alertmanager are not deployed here yet.
+until an OpenTelemetry collector is reachable from the cluster. Prometheus
+scrapes the three APIs and evaluates the shared demo alert rules. Alertmanager
+is not deployed here yet, so firing alerts do not open issues.
 
 ## Build and load images into kind
 
@@ -47,6 +48,7 @@ kubectl -n relay-demo rollout status statefulset/postgres
 kubectl -n relay-demo rollout status deployment/inventory
 kubectl -n relay-demo rollout status deployment/checkout
 kubectl -n relay-demo rollout status deployment/gateway
+kubectl -n relay-demo rollout status deployment/prometheus
 kubectl -n relay-demo port-forward service/gateway 8000:8000
 ```
 
@@ -61,3 +63,17 @@ curl --fail-with-body -X POST http://127.0.0.1:8000/checkout \
 The `/health` probes check that each API process responds; they do not verify
 its downstream dependencies. The checkout request exercises gateway, checkout,
 inventory, and PostgreSQL together.
+
+## Check Prometheus
+
+In another terminal, forward Prometheus to a local port:
+
+```sh
+kubectl -n relay-demo port-forward service/prometheus 19090:9090
+```
+
+Open `http://127.0.0.1:19090/targets` and check that `gateway`, `checkout`,
+and `inventory` are up. The alerts are on
+`http://127.0.0.1:19090/alerts`. Prometheus stores one day of metrics in an
+ephemeral volume; restarting its Pod loses that history. The rules come from
+`demo-application/observability/alert-rules.yml`, which Compose also uses.
