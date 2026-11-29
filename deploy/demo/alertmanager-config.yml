@@ -1,0 +1,12 @@
+route:
+  receiver: relay
+  group_by: ["alertname", "service"]
+  group_wait: 5s
+  group_interval: 30s
+  repeat_interval: 1h
+
+receivers:
+  - name: relay
+    webhook_configs:
+      - url: http://relay-api.relay-system.svc.cluster.local:8000/webhooks/alertmanager
+        send_resolved: true

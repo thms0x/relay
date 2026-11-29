@@ -4,3 +4,12 @@ configMapGenerator:
   - name: demo-alert-rules
     files:
       - alert-rules.yml
+  - name: tempo-config
+    files:
+      - tempo.yaml
+  - name: otel-collector-config
+    files:
+      - otel-collector.yaml
+  - name: grafana-datasource
+    files:
+      - tempo.yaml=grafana/provisioning/datasources/tempo.yaml

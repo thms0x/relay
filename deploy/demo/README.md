@@ -1,10 +1,10 @@
 # Demo application on a local Kubernetes cluster
 
 These manifests run the demo application and its inventory database in the
-`relay-demo` namespace. They use local `:dev` images and disable trace export
-until an OpenTelemetry collector is reachable from the cluster. Prometheus
-scrapes the three APIs and evaluates the shared demo alert rules. Alertmanager
-is not deployed here yet, so firing alerts do not open issues.
+`relay-demo` namespace. Prometheus scrapes the APIs and evaluates the shared
+demo alert rules. Alertmanager delivers firing and resolved notifications to
+the Relay API in `relay-system`. The application exports traces through the
+OpenTelemetry collector to Tempo; Grafana has a Tempo datasource.
 
 ## Build and load images into kind
 
@@ -19,7 +19,8 @@ kind load docker-image relay-demo-gateway:dev relay-demo-checkout:dev relay-demo
 ```
 
 The `:dev` tags and `IfNotPresent` pull policy are for local testing. Use
-registry image digests when deploying through GitOps.
+registry image digests when deploying through GitOps. The cluster pulls the
+observability images from their registries.
 
 ## Create the database Secret
 
@@ -38,6 +39,13 @@ kubectl apply -f deploy/demo/namespace.yaml
 kubectl -n relay-demo create secret generic inventory-db --from-env-file=.secrets/inventory-db.env
 ```
 
+Create `.secrets/grafana.env` with `GF_SECURITY_ADMIN_PASSWORD=<local-password>`
+and add it to the cluster:
+
+```sh
+kubectl -n relay-demo create secret generic grafana-admin --from-env-file=.secrets/grafana.env
+```
+
 ## Apply and check
 
 ```sh
@@ -49,6 +57,10 @@ kubectl -n relay-demo rollout status deployment/inventory
 kubectl -n relay-demo rollout status deployment/checkout
 kubectl -n relay-demo rollout status deployment/gateway
 kubectl -n relay-demo rollout status deployment/prometheus
+kubectl -n relay-demo rollout status deployment/alertmanager
+kubectl -n relay-demo rollout status deployment/tempo
+kubectl -n relay-demo rollout status deployment/otel-collector
+kubectl -n relay-demo rollout status deployment/grafana
 kubectl -n relay-demo port-forward service/gateway 8000:8000
 ```
 
@@ -77,3 +89,45 @@ and `inventory` are up. The alerts are on
 `http://127.0.0.1:19090/alerts`. Prometheus stores one day of metrics in an
 ephemeral volume; restarting its Pod loses that history. The rules come from
 `demo-application/observability/alert-rules.yml`, which Compose also uses.
+
+Deploy the Relay receiver first using [the Relay Kubernetes guide](../relay/README.md).
+To check alert delivery, temporarily stop inventory and wait about one minute:
+
+```sh
+kubectl -n relay-demo scale deployment/inventory --replicas=0
+kubectl -n relay-system port-forward service/relay-api 18001:8000
+curl --fail-with-body http://127.0.0.1:18001/alerts
+kubectl -n relay-demo scale deployment/inventory --replicas=1
+kubectl -n relay-demo rollout status deployment/inventory
+```
+
+The API should show one `InventoryUnavailable` occurrence after Alertmanager
+delivers the webhook. Restoring inventory produces a resolved notification.
+Relay stores these alerts, but automatic GitHub issue creation is a later
+milestone.
+
+The Compose checkout failure injection also works in kind. Forward checkout
+directly with `kubectl -n relay-demo port-forward service/checkout 18002:8000`,
+then run this in another terminal:
+
+```sh
+for batch in 1 2 3; do
+  for request in 1 2 3 4 5 6; do
+    curl -sS -o /dev/null -X POST http://127.0.0.1:18002/orders \
+      -H 'Content-Type: application/json' \
+      -H 'x-relay-test-failure: true' \
+      -d '{"sku":"mouse","quantity":1}'
+  done
+  sleep 16
+done
+```
+
+The requests span multiple 15-second scrapes, so Prometheus can measure more
+than 10 failures in two minutes. The gateway does not forward the test header.
+The `HighCheckoutErrorRate` rule should fire after its 30-second hold time and
+Alertmanager should deliver it to the same Relay `/alerts` endpoint.
+
+To inspect traces, run `kubectl -n relay-demo port-forward service/grafana
+13000:3000`, then open `http://127.0.0.1:13000` and sign in as `admin` with
+the password from `.secrets/grafana.env`. The Tempo datasource is provisioned.
+Prometheus uses ephemeral one-day storage; Tempo and Grafana use local PVCs.

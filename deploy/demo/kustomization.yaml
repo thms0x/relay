@@ -10,7 +10,14 @@ resources:
   - checkout.yaml
   - gateway.yaml
   - prometheus.yaml
+  - alertmanager.yaml
+  - tempo.yaml
+  - otel-collector.yaml
+  - grafana.yaml
 configMapGenerator:
   - name: prometheus-config
     files:
       - prometheus.yml=prometheus-config.yml
+  - name: alertmanager-config
+    files:
+      - alertmanager.yml=alertmanager-config.yml
