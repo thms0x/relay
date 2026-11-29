@@ -6,21 +6,20 @@ demo alert rules. Alertmanager delivers firing and resolved notifications to
 the Relay API in `relay-system`. The application exports traces through the
 OpenTelemetry collector to Tempo; Grafana has a Tempo datasource.
 
-## Build and load images into kind
+## Pull the published images into kind
 
-Install kind and create a cluster, then run these commands from the repository root:
+Install kind and create a cluster if one does not already exist:
 
 ```sh
 kind create cluster --name relay-demo
-docker build -t relay-demo-gateway:dev ./demo-application/gateway
-docker build -t relay-demo-checkout:dev ./demo-application/checkout
-docker build -t relay-demo-inventory:dev ./demo-application/inventory
-kind load docker-image relay-demo-gateway:dev relay-demo-checkout:dev relay-demo-inventory:dev --name relay-demo
 ```
 
-The `:dev` tags and `IfNotPresent` pull policy are for local testing. Use
-registry image digests when deploying through GitOps. The cluster pulls the
-observability images from their registries.
+The application manifests pin published GHCR image digests for `gateway`,
+`checkout`, and `inventory`; the inventory init Job uses the same inventory
+digest. The cluster pulls these images from GHCR, so the packages must be public
+or the Pods need an image pull Secret. The cluster also pulls the observability
+images from their registries. To release a new application image, publish it
+first, then update its digest in the corresponding manifest.
 
 ## Create the database Secret
 
@@ -51,7 +50,7 @@ kubectl -n relay-demo create secret generic grafana-admin --from-env-file=.secre
 ```sh
 kubectl kustomize deploy/demo
 kubectl apply -k deploy/demo
-kubectl -n relay-demo wait --for=condition=complete job/inventory-init --timeout=180s
+kubectl -n relay-demo wait --for=condition=complete job/inventory-init-fd29476 --timeout=180s
 kubectl -n relay-demo rollout status statefulset/postgres
 kubectl -n relay-demo rollout status deployment/inventory
 kubectl -n relay-demo rollout status deployment/checkout

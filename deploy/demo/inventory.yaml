@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: inventory
-          image: relay-demo-inventory:dev
+          image: ghcr.io/thms0x/relay-demo-inventory@sha256:29eaf10bd093d9d7cdfbd1103e5514be6927d1c09a5c6f058fd777c74b1e30b4
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
