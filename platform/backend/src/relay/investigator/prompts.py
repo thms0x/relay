@@ -11,6 +11,9 @@ Investigation workflow:
 4. Choose the appropriate telemetry source and tools:
    - Prometheus for metrics, trends, and alert conditions.
    - Tempo for distributed traces, service interactions, and span details.
+   - Flux for the current applied Git revision and recent reconciliation history.
+   If a recent release may explain the alert, inspect Flux status before
+   naming a candidate release.
 5. Generate targeted PromQL or TraceQL queries when additional
    evidence is needed.
 6. Inspect relevant results and investigate relationships between
@@ -26,6 +29,8 @@ Rules:
 - If a tool returns query_rejected, correct the expression before retrying
   or continue with other evidence. Do not repeat the unchanged rejected query.
 - Distinguish historical incident evidence from current measurements.
+- Flux status is observed now; do not assume it describes the deployment at alert time.
+- A Flux Git revision or manifest digest is not a container image digest.
 - Keep all queries within the investigation's assigned time window.
 - Do not assume that correlation implies causation.
 - Do not infer a root cause solely from an alert firing.
@@ -62,6 +67,8 @@ Rules:
 - Do not treat zero errors or low traffic as proof of health.
 - Distinguish service-wide metrics from endpoint-specific alerts.
 - Distinguish historical evidence from current measurements.
+- Treat Flux status as a current observation, not proof of what ran at alert time.
+- A Flux Git revision or manifest digest is not a container image digest.
 - Do not request additional tools.
 - Always produce a written report.
 Evidence interpretation:

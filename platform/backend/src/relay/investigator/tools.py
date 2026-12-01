@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import httpx
 from langchain_core.tools import tool
 
+from relay.investigator.flux import FluxClient
 from relay.investigator.prometheus import PrometheusClient
 from relay.investigator.tempo import TempoClient
 
@@ -15,6 +16,22 @@ def get_prometheus() -> PrometheusClient:
     return PrometheusClient(
         base_url=os.getenv("PROMETHEUS_URL", "http://localhost:9090")
     )
+
+
+@tool
+async def get_demo_flux_status() -> str:
+    """Read the current Flux release status for the relay-demo deployment."""
+    try:
+        status = await FluxClient().get_demo_status()
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        return json.dumps(
+            {
+                "error": "Flux status unavailable",
+                "error_type": type(exc).__name__,
+            }
+        )
+
+    return json.dumps(status)
 
 
 @tool

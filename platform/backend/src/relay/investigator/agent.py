@@ -14,6 +14,7 @@ from relay.investigator.tempo import TempoClient
 from relay.investigator.tools import (
     discover_label_values,
     discover_metrics,
+    get_demo_flux_status,
     make_instant_query_tool,
     make_tempo_tools,
     make_window_query_tool,
@@ -24,6 +25,7 @@ def build_agent(start: datetime, end: datetime, store):
     tempo = TempoClient(os.environ["TEMPO_URL"])
 
     tools = [
+        get_demo_flux_status,
         discover_metrics,
         discover_label_values,
         make_instant_query_tool(end),
