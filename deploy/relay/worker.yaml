@@ -12,6 +12,7 @@ spec:
       labels:
         app: relay-worker
     spec:
+      serviceAccountName: relay-worker
       containers:
         - name: worker
           image: relay-backend:dev

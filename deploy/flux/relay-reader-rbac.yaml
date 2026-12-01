@@ -1,0 +1,28 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: relay-flux-reader
+  namespace: flux-system
+rules:
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    resourceNames: ["relay-demo"]
+    verbs: ["get"]
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["gitrepositories"]
+    resourceNames: ["relay"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: relay-flux-reader
+  namespace: flux-system
+subjects:
+  - kind: ServiceAccount
+    name: relay-worker
+    namespace: relay-system
+roleRef:
+  kind: Role
+  name: relay-flux-reader
+  apiGroup: rbac.authorization.k8s.io
