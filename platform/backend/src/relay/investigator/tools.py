@@ -8,6 +8,10 @@ from langchain_core.tools import tool
 from relay.investigator.flux import FluxClient
 from relay.investigator.ghcr import GHCRClient, ImageMetadataError
 from relay.investigator.prometheus import PrometheusClient
+from relay.investigator.release import (
+    REPOSITORIES,
+    GitHubManifestClient,
+)
 from relay.investigator.tempo import TempoClient
 
 
@@ -33,6 +37,40 @@ async def get_demo_flux_status() -> str:
         )
 
     return json.dumps(status)
+
+
+@tool
+async def get_demo_applied_manifest_image(service: str) -> str:
+    """Find a demo service's pinned image in the Git revision Flux last applied.
+
+    Supports gateway, checkout, and inventory. This is the manifest selection
+    observed now, not proof of the image running at the alert time.
+    """
+    if service not in REPOSITORIES:
+        return json.dumps(
+            {"error": "Applied manifest image unavailable", "error_type": "UnknownService"}
+        )
+
+    try:
+        status = await FluxClient().get_demo_status()
+        result = await GitHubManifestClient().image_at_revision(
+            service, status.get("last_applied_revision")
+        )
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        return json.dumps(
+            {
+                "error": "Applied manifest image unavailable",
+                "error_type": type(exc).__name__,
+            }
+        )
+
+    return json.dumps(
+        {
+            **result,
+            "flux_observed_at": status["observed_at"],
+            "flux_source_revision": status.get("source_revision"),
+        }
+    )
 
 
 @tool
