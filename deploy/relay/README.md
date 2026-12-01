@@ -38,8 +38,10 @@ kubectl -n relay-system port-forward service/relay-api 18001:8000
 The receiver is ready when `http://127.0.0.1:18001/health` responds. Then
 apply `deploy/demo` and follow its alert delivery check. The API and worker use
 the Kubernetes Prometheus and Tempo Services. The worker needs the existing
-Groq settings in `platform/backend/.env` when an investigation is requested.
-Alert delivery itself does not start an investigation automatically yet.
+Groq settings in `platform/backend/.env`. A new firing alert queues one
+investigation in PostgreSQL; the worker starts it after the webhook commits.
+Duplicate and resolved notifications do not queue another run. Check
+`GET /investigations` for the queued or completed run.
 
 For firing alerts, the API reads the demo Deployment's desired image and status
 using its `relay-api` ServiceAccount. The namespace-scoped read-only Role and

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +9,8 @@ from relay.alerts.repository import AlertRepository
 from relay.alerts.schemas import Alert, AlertEvent, AlertManagerWebhook
 from relay.alerts.service import AlertService
 from relay.database import get_db
+from relay.investigations.automatic import automatic_investigation
+from relay.investigations.service import InvestigationService
 
 router = APIRouter()
 
@@ -46,6 +48,11 @@ async def receive_alert(
             if alert.status == "firing":
                 alerts[index] = saved
                 created += 1 if was_created else 0
+                if was_created:
+                    await InvestigationService(session).create(
+                        automatic_investigation(saved, received_at),
+                        uuid5(NAMESPACE_URL, f"relay:auto-investigation:{saved.id}"),
+                    )
 
     return {
         "created": created,

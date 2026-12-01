@@ -29,7 +29,7 @@ flowchart TD
 
 ### Receiving alerts
 
-[`receive_alert()`](src/relay/alerts/router.py) captures the affected demo Deployment's desired image, generation, and ready replica count when a firing webhook arrives, then saves them with the alert delivery event in a transaction. It also reads the current Flux release status during the same webhook pass. These reads are not atomic; each has its own observation time. The desired image does not establish which image served requests during a rollout. Capture failures are stored as unavailable evidence and do not reject the alert. The observation is taken at webhook receipt, which can be later than `alert.started_at`. Creating an investigation is a separate user action.
+[`receive_alert()`](src/relay/alerts/router.py) captures the affected demo Deployment's desired image, generation, and ready replica count when a firing webhook arrives, then saves them with the alert delivery event in a transaction. It also reads the current Flux release status during the same webhook pass. These reads are not atomic; each has its own observation time. The desired image does not establish which image served requests during a rollout. Capture failures are stored as unavailable evidence and do not reject the alert. The observation is taken at webhook receipt, which can be later than `alert.started_at`. A newly opened firing alert also creates one investigation and queues its first run in the same database transaction. Duplicate and resolved deliveries do not queue another run.
 
 ```mermaid
 flowchart TD
@@ -43,7 +43,10 @@ flowchart TD
     lock --> lifecycle["Apply firing/resolved lifecycle rules<br/>Classify duplicate or stale delivery"]
     opened --> lifecycle
     lifecycle --> event["AlertRepository.add_event()<br/>Retain delivery and outcome"]
-    event --> commit["After all deliveries: commit transaction"]
+    event --> newFiring{"New firing occurrence?"}
+    newFiring -->|"Yes"| queue["InvestigationService.create()<br/>Queue one run with alert evidence"]
+    queue --> commit["After all deliveries: commit transaction"]
+    newFiring -->|"No"| commit
     commit --> reply["Return created count and firing alerts<br/>in original payload order"]
 ```
 
@@ -167,21 +170,21 @@ To update a pin, pull the intended release, inspect its registry digest and repo
 
 ## Alerts and investigations
 
-Alerts store Alertmanager occurrences independently of agent work. PostgreSQL deduplicates `(fingerprint, started_at)` across firing and resolved alerts. Resolutions affect only the matching occurrence; resolution-before-firing deliveries cannot reopen it. `alert_events` preserves every accepted delivery, including duplicates and stale transitions. Firing events include a best-effort Kubernetes observation for the selected demo service. Webhooks never start the agent or create investigation cases.
+Alerts store Alertmanager occurrences independently of agent execution. PostgreSQL deduplicates `(fingerprint, started_at)` across firing and resolved alerts. Resolutions affect only the matching occurrence; resolution-before-firing deliveries cannot reopen it. `alert_events` preserves every accepted delivery, including duplicates and stale transitions. Firing events include a best-effort Kubernetes observation for the selected demo service. A newly opened firing occurrence queues one investigation; the worker runs it after the webhook transaction commits. Duplicate and resolved deliveries do not queue another run.
 
-An investigation is a manually created case with a title and a fixed, shared observation window. Select one or more existing alerts; `investigation_alerts` links them without copying the canonical records. An alert can participate in several cases. A case's execution state comes from its latest run, independently of alert resolution.
+An investigation is a case with a title and a fixed, shared observation window. A newly opened firing alert creates one automatically. The manual API can also select one or more existing alerts; `investigation_alerts` links them without copying the canonical records. An alert can participate in several cases. A case's execution state comes from its latest run, independently of alert resolution.
 
 Each `investigation_runs` row retains an immutable input snapshot, run number, queued/running/completed/failed status, model identity, usage totals, report, errors, and execution timestamps. Each `investigation_evidence` row belongs to a run and retains a collection step's source, tool/query arguments, returned data, execution times, and errors. Baseline metrics, loaded alert rules, retrieved traces, and agent tool responses are persisted as they are collected. Existing tool response limits still apply. Message transcripts and provider reasoning are not stored. Reports and evidence survive navigation, browser closure, and API restarts.
 
 Prometheus queries issued by the agent that are rejected with HTTP 400 or 422 are retained as failed evidence steps and returned to the agent as `query_rejected` feedback so it can revise the query or continue with other evidence. Range-query expressions must return an instant vector or scalar; for example, use `up{job="inventory"}` for samples over the assigned window or `min_over_time(up{job="inventory"}[30m])` for a rolling minimum. A rejected query is not evidence that no matching data exists. Other uncaught tool failures still fail the run and retain collected evidence.
 
-The worker uses PostgreSQL as its queue; no additional queue dependency is required. It claims jobs with `FOR UPDATE SKIP LOCKED`, commits before making external calls, and saves progress in short transactions. One active run per case is enforced by a partial unique index. Request UUIDs make case creation and reruns idempotent; reusing a key for different inputs returns HTTP 409. Cases retain their original alert membership/window; rerunning snapshots the latest alert state into a new run.
+The worker uses PostgreSQL as its queue; no additional queue dependency is required. It claims jobs with `FOR UPDATE SKIP LOCKED`, commits before making external calls, and saves progress in short transactions. One active run per case is enforced by a partial unique index. Request UUIDs make case creation and reruns idempotent; reusing a key for different inputs returns HTTP 409. Automatic cases use a deterministic key based on the alert ID. Their observation window starts five minutes before the alert start when it is recent, is capped at 30 minutes before receipt for delayed alerts, and ends at webhook receipt. Cases retain their original alert membership/window; rerunning snapshots the latest alert state into a new run.
 
 ### API
 
 | Request                                           | Behavior                                                                               |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `POST /webhooks/alertmanager`                     | Save alerts/events; return `{created, alerts}` for firing deliveries in payload order. |
+| `POST /webhooks/alertmanager`                     | Save alerts/events and queue one investigation per new firing occurrence; return `{created, alerts}` in payload order. |
 | `GET /alerts`, `GET /alerts/{id}`                 | Read stored alert occurrences.                                                         |
 | `GET /alerts/{id}/events`                         | Read delivery history.                                                                 |
 | `POST /investigations`                            | Create a case and queue its first run atomically; HTTP 202 and a Location header.      |
