@@ -17,6 +17,7 @@ from relay.investigator.tools import (
     get_demo_applied_manifest_image,
     get_demo_flux_status,
     get_demo_image_source_revision,
+    get_demo_recent_applied_images,
     make_instant_query_tool,
     make_tempo_tools,
     make_window_query_tool,
@@ -29,6 +30,7 @@ def build_agent(start: datetime, end: datetime, store):
     tools = [
         get_demo_flux_status,
         get_demo_applied_manifest_image,
+        get_demo_recent_applied_images,
         get_demo_image_source_revision,
         discover_metrics,
         discover_label_values,

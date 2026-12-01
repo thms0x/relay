@@ -16,6 +16,7 @@ REPOSITORIES = {
 APPLIED_REVISION = re.compile(r"main@sha1:([0-9a-f]{40})\Z")
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
+MAX_HISTORY_ENTRIES = 5
 
 
 class ReleaseLookupError(ValueError):
@@ -141,3 +142,66 @@ class GitHubManifestClient:
         if not re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image):
             raise ReleaseLookupError("Demo image is not pinned to its expected digest")
         return image
+
+
+async def recent_applied_images(
+    service: str, flux_status: dict, reader: GitHubManifestClient
+) -> dict:
+    """Resolve the current and recent successful Flux revisions to image pins."""
+    applied_revision = flux_status.get("last_applied_revision")
+    current = await reader.image_at_revision(service, applied_revision)
+    history = flux_status.get("history") or []
+    if not isinstance(history, list):
+        history = []
+
+    successful = [
+        item
+        for item in history[:MAX_HISTORY_ENTRIES]
+        if isinstance(item, dict)
+        and item.get("lastReconciledStatus") == "ReconciliationSucceeded"
+    ]
+    successful.sort(
+        key=lambda item: (
+            item.get("firstReconciled")
+            if isinstance(item.get("firstReconciled"), str)
+            else ""
+        ),
+        reverse=True,
+    )
+
+    previous = []
+    seen = {applied_revision}
+    for item in successful:
+        metadata = item.get("metadata")
+        revision = metadata.get("revision") if isinstance(metadata, dict) else None
+        if not isinstance(revision, str) or not APPLIED_REVISION.fullmatch(revision):
+            continue
+        if revision in seen:
+            continue
+        seen.add(revision)
+
+        candidate = {
+            "applied_revision": revision,
+            "flux_revision_first_reconciled": item.get("firstReconciled"),
+            "flux_revision_last_reconciled": item.get("lastReconciled"),
+        }
+        try:
+            image = await reader.image_at_revision(service, revision)
+        except (httpx.HTTPError, ReleaseLookupError) as exc:
+            candidate["lookup_error"] = type(exc).__name__
+        else:
+            candidate.update(image)
+            candidate["image_changed_from_current"] = (
+                image["digest"] != current["digest"]
+            )
+        previous.append(candidate)
+
+    return {
+        "service": service,
+        "flux_observed_at": flux_status.get("observed_at"),
+        "current": current,
+        "previous_successful_reconciliations": previous,
+        "flux_history_entries_considered": min(len(history), MAX_HISTORY_ENTRIES),
+        "flux_history_at_limit": len(history) >= MAX_HISTORY_ENTRIES,
+        "history_scope": "Recent Flux reconciliation snapshots only; not a complete release history or health check",
+    }

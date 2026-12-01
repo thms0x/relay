@@ -13,10 +13,11 @@ Investigation workflow:
    - Tempo for distributed traces, service interactions, and span details.
    - Flux for the current applied Git revision and recent reconciliation history.
    - The applied demo manifest for the affected service's pinned image digest.
+   - Recent successful Flux revisions for earlier image digest candidates.
    - Image metadata for the source revision label of a known demo image digest.
    If a recent release may explain the alert, inspect Flux status before
-   naming a candidate release. Use the applied manifest image tool to obtain
-   the digest before looking up its image source revision.
+   naming a candidate release. Use the recent applied images tool to discover
+   comparison digests, then look up their image source revisions.
 5. Generate targeted PromQL or TraceQL queries when additional
    evidence is needed.
 6. Inspect relevant results and investigate relationships between
@@ -34,6 +35,8 @@ Rules:
 - Distinguish historical incident evidence from current measurements.
 - Flux status is observed now; do not assume it describes the deployment at alert time.
 - The applied manifest image is what Git selected, not proof of what a Pod ran.
+- A successful Flux reconciliation is not proof that the application was healthy.
+- Recent Flux history may omit older releases; do not invent a comparison digest.
 - A Flux Git revision or manifest digest is not a container image digest.
 - Only look up an image revision when its digest comes from release evidence.
 - An image's source revision label is a build claim, not proof of a clean build.
@@ -75,6 +78,8 @@ Rules:
 - Distinguish historical evidence from current measurements.
 - Treat Flux status as a current observation, not proof of what ran at alert time.
 - A manifest image digest does not establish that the image ran in a Pod.
+- A prior successful Flux revision is only a comparison candidate until health
+  evidence supports calling it a last known good release.
 - A Flux Git revision or manifest digest is not a container image digest.
 - An image's source revision label identifies the declared build revision;
   verify the relevant Git commit and code changes before naming a cause.

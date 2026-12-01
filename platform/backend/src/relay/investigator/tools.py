@@ -11,6 +11,7 @@ from relay.investigator.prometheus import PrometheusClient
 from relay.investigator.release import (
     REPOSITORIES,
     GitHubManifestClient,
+    recent_applied_images,
 )
 from relay.investigator.tempo import TempoClient
 
@@ -71,6 +72,34 @@ async def get_demo_applied_manifest_image(service: str) -> str:
             "flux_source_revision": status.get("source_revision"),
         }
     )
+
+
+@tool
+async def get_demo_recent_applied_images(service: str) -> str:
+    """Find current and recent demo image pins from successful Flux history.
+
+    Supports gateway, checkout, and inventory. Earlier entries are comparison
+    candidates, not verified healthy releases or proof of Pods at alert time.
+    """
+    if service not in REPOSITORIES:
+        return json.dumps(
+            {"error": "Recent applied images unavailable", "error_type": "UnknownService"}
+        )
+
+    try:
+        status = await FluxClient().get_demo_status()
+        result = await recent_applied_images(
+            service, status, GitHubManifestClient()
+        )
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        return json.dumps(
+            {
+                "error": "Recent applied images unavailable",
+                "error_type": type(exc).__name__,
+            }
+        )
+
+    return json.dumps(result)
 
 
 @tool
