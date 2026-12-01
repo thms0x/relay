@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
@@ -13,10 +14,108 @@ from test_alert_schemas import alert_payload
 from relay.alerts.repository import AlertRepository
 from relay.alerts.schemas import AltertManagerAlert
 from relay.alerts.service import AlertService
-from relay.models import AlertEventRecord, Base
+from relay.models import (
+    AlertEventRecord,
+    Base,
+    InvestigationRecord,
+    InvestigationRunRecord,
+)
 
 
 class AlertLifecycleTests(PostgreSQLCase):
+    async def test_webhook_queues_once_per_new_firing_occurrence(self):
+        from relay.alerts.router import receive_alert
+        from relay.alerts.schemas import AlertManagerWebhook
+
+        observation = {"status": "observed", "deployment": {"desired_image": "image"}}
+
+        async def send(status="firing", **changes):
+            payload = AlertManagerWebhook(
+                status=status, alerts=[alert_payload(status, **changes)]
+            )
+            async with self.sessions() as session:
+                return await receive_alert(payload, session)
+
+        with patch(
+            "relay.alerts.router.capture_demo_deployments", new_callable=AsyncMock
+        ) as capture:
+            capture.return_value = {"checkout": observation}
+            first = await send()
+            await send()
+            await send("resolved")
+            await send(startsAt="2026-11-15T10:10:00Z")
+
+        async with self.sessions() as session:
+            cases = list(await session.scalars(select(InvestigationRecord)))
+            runs = list(await session.scalars(select(InvestigationRunRecord)))
+        self.assertEqual(len(cases), 2)
+        self.assertEqual(len(runs), 2)
+        self.assertEqual({run.number for run in runs}, {1})
+        first_id = str(first["alerts"][0].id)
+        first_run = next(
+            run for run in runs if run.input_snapshot["alerts"][0]["id"] == first_id
+        )
+        self.assertEqual(first_run.status, "queued")
+        self.assertEqual(
+            first_run.input_snapshot["deployment_observations"][0][
+                "deployment_evidence"
+            ],
+            observation,
+        )
+
+    async def test_resolved_before_firing_does_not_queue_investigation(self):
+        from relay.alerts.router import receive_alert
+        from relay.alerts.schemas import AlertManagerWebhook
+
+        with patch(
+            "relay.alerts.router.capture_demo_deployments", new_callable=AsyncMock
+        ) as capture:
+            capture.return_value = {}
+            async with self.sessions() as session:
+                await receive_alert(
+                    AlertManagerWebhook(
+                        status="resolved", alerts=[alert_payload("resolved")]
+                    ),
+                    session,
+                )
+            async with self.sessions() as session:
+                await receive_alert(
+                    AlertManagerWebhook(status="firing", alerts=[alert_payload()]),
+                    session,
+                )
+        async with self.sessions() as session:
+            self.assertEqual(list(await session.scalars(select(InvestigationRecord))), [])
+
+    async def test_webhook_stores_one_observation_for_each_checkout_delivery(self):
+        from relay.alerts.router import receive_alert
+        from relay.alerts.schemas import AlertManagerWebhook
+
+        observation = {
+            "status": "observed",
+            "service": "checkout",
+            "observed_at": "2026-11-15T10:00:06+00:00",
+            "deployment": {"desired_image": "checkout-image"},
+        }
+        payload = AlertManagerWebhook(
+            status="firing",
+            alerts=[
+                alert_payload(fingerprint="checkout-one"),
+                alert_payload(fingerprint="checkout-two"),
+            ],
+        )
+        with patch(
+            "relay.alerts.router.capture_demo_deployments", new_callable=AsyncMock
+        ) as capture:
+            capture.return_value = {"checkout": observation}
+            async with self.sessions() as session:
+                result = await receive_alert(payload, session)
+            capture.assert_awaited_once_with({"checkout"})
+
+        self.assertEqual(len(result["alerts"]), 2)
+        for alert in result["alerts"]:
+            events = await self.events(alert.id)
+            self.assertEqual(events[0].deployment_evidence, observation)
+
     async def test_duplicate_deliveries_retain_identity_and_resolution_time(self):
         first_receipt = datetime.now(timezone.utc)
         opened, created = await self.deliver(received_at=first_receipt)
@@ -246,6 +345,13 @@ class AlertLifecycleTests(PostgreSQLCase):
         )
         self.assertEqual(sum(result["created"] for result in results), 2)
         self.assertEqual(len(await self.records()), 2)
+        async with self.sessions() as session:
+            self.assertEqual(
+                len(list(await session.scalars(select(InvestigationRecord)))), 2
+            )
+            self.assertEqual(
+                len(list(await session.scalars(select(InvestigationRunRecord)))), 2
+            )
 
     async def test_incident_and_event_are_rolled_back_together(self):
         async with self.sessions() as session:
@@ -304,7 +410,11 @@ class AlertLifecycleTests(PostgreSQLCase):
     def migration_sql(self):
         return "\n".join(
             (Path(__file__).parents[1] / "migrations" / name).read_text()
-            for name in ("001_alert_occurrences.sql", "002_investigations.sql")
+            for name in (
+                "001_alert_occurrences.sql",
+                "002_investigations.sql",
+                "003_alert_deployment_evidence.sql",
+            )
         )
 
     async def prepare_legacy_schema(self, duplicate=False):

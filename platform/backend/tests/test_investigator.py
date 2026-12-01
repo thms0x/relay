@@ -1,7 +1,7 @@
 import json
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from langchain_core.messages import AIMessage, ToolMessage
@@ -9,8 +9,9 @@ from pydantic import ValidationError
 
 from relay.investigations.schemas import CreateInvestigation
 from relay.investigator.agent import build_agent
+from relay.investigator.flux import FluxClient
 from relay.investigator.service import investigate
-from relay.investigator.tools import make_instant_query_tool
+from relay.investigator.tools import get_demo_flux_status, make_instant_query_tool
 
 
 class MemoryStore:
@@ -62,6 +63,93 @@ class Telemetry:
 
 
 class InvestigatorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_flux_client_distinguishes_applied_and_fetched_revisions(self):
+        kustomization = {
+            "status": {
+                "lastAppliedRevision": "main@sha1:abc123",
+                "lastAttemptedRevision": "main@sha1:def456",
+                "conditions": [{"type": "Ready", "status": "False"}],
+                "history": [{"metadata": {"revision": str(i)}} for i in range(6)],
+            }
+        }
+        source = {"status": {"artifact": {"revision": "main@sha1:def456"}}}
+
+        with patch.object(
+            FluxClient, "_get", new_callable=AsyncMock, side_effect=[kustomization, source]
+        ) as get:
+            result = await FluxClient().get_demo_status()
+
+        self.assertEqual(get.await_count, 2)
+        self.assertEqual(result["last_applied_revision"], "main@sha1:abc123")
+        self.assertEqual(result["last_attempted_revision"], "main@sha1:def456")
+        self.assertEqual(result["source_revision"], "main@sha1:def456")
+        self.assertEqual(result["ready"]["status"], "False")
+        self.assertEqual(len(result["history"]), 5)
+
+    async def test_agent_records_flux_status_as_tool_evidence(self):
+        status = {
+            "last_applied_revision": "main@sha1:abc123",
+            "source_revision": "main@sha1:def456",
+            "ready": {"type": "Ready", "status": "True"},
+        }
+        store = MemoryStore()
+        available_tools = []
+
+        class Model:
+            model_name = "stub"
+
+            def __init__(self, **kwargs):
+                self.calls = 0
+
+            def bind_tools(self, tools, **kwargs):
+                available_tools.extend(item.name for item in tools)
+                return self
+
+            async def ainvoke(self, messages):
+                self.calls += 1
+                if self.calls == 1:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "id": "flux-status",
+                                "name": "get_demo_flux_status",
+                                "args": {},
+                                "type": "tool_call",
+                            }
+                        ],
+                    )
+                return AIMessage(content="Evidence collected")
+
+        with (
+            patch.dict("os.environ", {"TEMPO_URL": "http://tempo"}),
+            patch("relay.investigator.agent.ChatGroq", Model),
+            patch("relay.investigator.tools.FluxClient") as client_class,
+        ):
+            client_class.return_value.get_demo_status = AsyncMock(return_value=status)
+            at = datetime(2026, 11, 16, tzinfo=timezone.utc)
+            result = await build_agent(at, at, store).ainvoke(
+                {"messages": [("human", "Investigate checkout")]}
+            )
+
+        flux_step = next(
+            step for step in store.steps if step["name"] == "get_demo_flux_status"
+        )
+        self.assertIn("get_demo_flux_status", available_tools)
+        self.assertEqual(flux_step["arguments"], {})
+        self.assertEqual(json.loads(flux_step["result"]), status)
+        self.assertIn("Evidence collected", result["messages"][-1].content)
+
+    async def test_flux_tool_reports_unavailable_api(self):
+        with patch("relay.investigator.tools.FluxClient") as client_class:
+            client_class.return_value.get_demo_status = AsyncMock(
+                side_effect=httpx.ConnectError("API unavailable")
+            )
+            result = json.loads(await get_demo_flux_status.ainvoke({}))
+
+        self.assertEqual(result["error"], "Flux status unavailable")
+        self.assertEqual(result["error_type"], "ConnectError")
+
     async def test_agent_corrects_rejected_query_and_preserves_failed_evidence(self):
         bad = 'up{job="inventory"}[30m]'
         corrected = 'up{job="inventory"}'

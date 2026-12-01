@@ -35,11 +35,13 @@ class PostgreSQLCase(unittest.IsolatedAsyncioTestCase):
             await connection.execute(text(f'DROP SCHEMA "{self.schema}" CASCADE'))
         await self.admin.dispose()
 
-    async def deliver(self, status="firing", received_at=None, **changes):
+    async def deliver(
+        self, status="firing", received_at=None, deployment_evidence=None, **changes
+    ):
         alert = AltertManagerAlert.model_validate(alert_payload(status, **changes))
         async with self.sessions.begin() as session:
             return await AlertService(AlertRepository(session)).process_alert(
-                alert, received_at
+                alert, received_at, deployment_evidence
             )
 
     async def records(self):

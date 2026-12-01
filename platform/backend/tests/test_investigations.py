@@ -46,7 +46,7 @@ class InvestigationTests(PostgreSQLCase):
         async with self.sessions() as session:
             return await session.get(InvestigationRunRecord, run_id)
 
-    async def test_webhook_does_not_create_investigation(self):
+    async def test_direct_alert_service_does_not_create_investigation(self):
         await self.deliver()
         self.assertEqual(await self.count(AlertRecord), 1)
         self.assertEqual(await self.count(InvestigationRecord), 0)
@@ -68,6 +68,27 @@ class InvestigationTests(PostgreSQLCase):
         self.assertTrue(
             all(a["status"] == "firing" for a in run.input_snapshot["alerts"])
         )
+
+    async def test_run_snapshots_first_firing_deployment_observation(self):
+        first_observation = {
+            "status": "observed",
+            "service": "checkout",
+            "observed_at": "2026-11-15T10:00:06+00:00",
+            "deployment": {"desired_image": "old-image"},
+        }
+        alert, _ = await self.deliver(deployment_evidence=first_observation)
+        await self.deliver(
+            deployment_evidence={
+                "status": "observed",
+                "deployment": {"desired_image": "new-image"},
+            }
+        )
+        _, run_id = await self.create_case([alert.id])
+        run = await self.run_record(run_id)
+        observation = run.input_snapshot["deployment_observations"][0]
+        self.assertEqual(observation["alert_id"], str(alert.id))
+        self.assertEqual(observation["deployment_evidence"], first_observation)
+        self.assertIsNotNone(observation["event_received_at"])
 
     async def test_concurrent_creation_is_idempotent(self):
         alert, _ = await self.deliver()
@@ -384,7 +405,7 @@ class InvestigationTests(PostgreSQLCase):
             self.assertNotIn("analysis", summary.json()[0])
             self.assertNotIn("input_snapshot", summary.json()[0])
 
-    async def test_migration_002_preserves_ids_events_and_matches_fresh_schema(self):
+    async def test_migrations_preserve_ids_events_and_match_fresh_schema(self):
         def structure(connection):
             inspector = inspect(connection)
             return {
@@ -461,6 +482,9 @@ class InvestigationTests(PostgreSQLCase):
             await raw.driver_connection.execute(
                 (folder / "002_investigations.sql").read_text()
             )
+            await raw.driver_connection.execute(
+                (folder / "003_alert_deployment_evidence.sql").read_text()
+            )
         async with self.engine.connect() as connection:
             self.assertEqual(await connection.run_sync(structure), expected)
         saved = (await self.records())[0]
@@ -469,6 +493,7 @@ class InvestigationTests(PostgreSQLCase):
         events = await self.events(alert_id)
         self.assertEqual(events[0].id, event_id)
         self.assertEqual(events[0].labels, {"service": "service"})
+        self.assertIsNone(events[0].deployment_evidence)
         self.assertEqual(await self.count(InvestigationRecord), 0)
         case_id, run_id = await self.create_case([alert_id])
         self.assertEqual((await self.run_record(run_id)).investigation_id, case_id)
