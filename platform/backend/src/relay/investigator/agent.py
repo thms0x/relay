@@ -12,12 +12,14 @@ from langgraph.prebuilt import ToolNode
 from relay.investigator.prompts import INVESTIGATION_PROMPT, REPORT_PROMPT
 from relay.investigator.tempo import TempoClient
 from relay.investigator.tools import (
+    compare_demo_release_source,
     discover_label_values,
     discover_metrics,
     get_demo_applied_manifest_image,
     get_demo_flux_status,
     get_demo_image_source_revision,
     get_demo_recent_applied_images,
+    inspect_demo_source_commit,
     make_instant_query_tool,
     make_tempo_tools,
     make_window_query_tool,
@@ -33,6 +35,8 @@ def build_agent(start: datetime, end: datetime, store):
         get_demo_applied_manifest_image,
         get_demo_recent_applied_images,
         get_demo_image_source_revision,
+        compare_demo_release_source,
+        inspect_demo_source_commit,
         discover_metrics,
         discover_label_values,
         make_instant_query_tool(end),

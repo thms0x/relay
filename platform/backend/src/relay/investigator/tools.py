@@ -7,6 +7,7 @@ from langchain_core.tools import tool
 
 from relay.investigator.flux import FluxClient
 from relay.investigator.ghcr import GHCRClient, ImageMetadataError
+from relay.investigator.git import GitHubGitClient, GitInspectionError
 from relay.investigator.prometheus import PrometheusClient
 from relay.investigator.release import (
     REPOSITORIES,
@@ -121,6 +122,61 @@ async def get_demo_image_source_revision(service: str, digest: str) -> str:
             }
         )
 
+    return json.dumps(result)
+
+
+@tool
+async def compare_demo_release_source(
+    service: str, previous_digest: str, current_digest: str
+) -> str:
+    """Compare Git code between two observed demo image digests.
+
+    Use a prior candidate digest and current digest from the recent applied
+    images tool. The comparison is limited to this service's source and
+    Kubernetes manifest. Image revision labels remain build claims.
+    """
+    try:
+        registry = GHCRClient()
+        previous = await registry.source_revision(service, previous_digest)
+        current = await registry.source_revision(service, current_digest)
+        result = await GitHubGitClient().compare(
+            service,
+            previous["source_revision_label"],
+            current["source_revision_label"],
+        )
+    except (httpx.HTTPError, ImageMetadataError, GitInspectionError, ValueError) as exc:
+        return json.dumps(
+            {
+                "error": "Demo release source comparison unavailable",
+                "error_type": type(exc).__name__,
+            }
+        )
+
+    return json.dumps(
+        {
+            **result,
+            "previous_image": previous["image"],
+            "current_image": current["image"],
+        }
+    )
+
+
+@tool
+async def inspect_demo_source_commit(service: str, source_revision: str) -> str:
+    """Inspect one commit returned by the demo release source comparison.
+
+    Returns only the affected service's code and Kubernetes manifest changes.
+    Use this to attribute relevant changes when a release spans several commits.
+    """
+    try:
+        result = await GitHubGitClient().inspect_commit(service, source_revision)
+    except (httpx.HTTPError, GitInspectionError, ValueError) as exc:
+        return json.dumps(
+            {
+                "error": "Demo source commit unavailable",
+                "error_type": type(exc).__name__,
+            }
+        )
     return json.dumps(result)
 
 

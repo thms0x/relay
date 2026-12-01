@@ -17,9 +17,18 @@ Investigation workflow:
    - Historical Prometheus metrics and Tempo traces around a prior successful
      Flux revision, even when it predates the incident window.
    - Image metadata for the source revision label of a known demo image digest.
+   - The bounded Git comparison of the affected service's previous and current
+     image digests to inspect source commits and code changes.
+   - Individual commits from that comparison when several commits may explain
+     a relevant code change.
    If a recent release may explain the alert, inspect Flux status before
    naming a candidate release. Use the recent applied images tool to discover
    comparison digests, then look up their image source revisions.
+   If the source revisions differ, compare those release digests in Git before
+   naming a faulty code change. If they match, report that the labels show no
+   source commit change; the images may still differ for other reasons.
+   Inspect a candidate commit when the comparison spans multiple commits and
+   the code diff suggests a possible cause.
 5. Generate targeted PromQL or TraceQL queries when additional
    evidence is needed.
 6. Inspect relevant results and investigate relationships between
@@ -42,6 +51,8 @@ Rules:
 - A Flux Git revision or manifest digest is not a container image digest.
 - Only look up an image revision when its digest comes from release evidence.
 - An image's source revision label is a build claim, not proof of a clean build.
+- A Git diff shows what changed, not which change caused the alert. Correlate
+  relevant code changes with incident telemetry before attributing a cause.
 - Keep ordinary Prometheus and Tempo queries within the investigation window.
 - Historical release tools use a separate, bounded window tied to successful
   Flux history; use them to inspect an earlier candidate release.
@@ -93,6 +104,8 @@ Rules:
 - A Flux Git revision or manifest digest is not a container image digest.
 - An image's source revision label identifies the declared build revision;
   verify the relevant Git commit and code changes before naming a cause.
+- If a Git comparison is truncated, missing patches, or outside release order,
+  do not claim it ruled out a code change.
 - Do not request additional tools.
 - Always produce a written report.
 Evidence interpretation:
