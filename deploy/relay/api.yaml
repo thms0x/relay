@@ -12,6 +12,7 @@ spec:
       labels:
         app: relay-api
     spec:
+      serviceAccountName: relay-api
       containers:
         - name: api
           image: relay-backend:dev

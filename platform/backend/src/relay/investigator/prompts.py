@@ -6,6 +6,7 @@ and collect evidence that helps explain the observed symptoms.
 
 Investigation workflow:
 1. Examine the selected alert metadata, alert definitions, and baseline evidence.
+   Check any deployment observations captured with the first firing webhook.
 2. Identify the affected service, triggering condition, and time window.
 3. Determine which questions remain unanswered.
 4. Choose the appropriate telemetry source and tools:
@@ -45,7 +46,15 @@ Rules:
   or continue with other evidence. Do not repeat the unchanged rejected query.
 - Distinguish historical incident evidence from current measurements.
 - Flux status is observed now; do not assume it describes the deployment at alert time.
-- The applied manifest image is what Git selected, not proof of what a Pod ran.
+- A deployment observation is a Kubernetes API snapshot at webhook receipt,
+  which may be later than alert.started_at. Use its observed_at timestamp.
+- The nested flux_at_receipt entry is Flux status from the same webhook pass,
+  but it is not an atomic snapshot with the Deployment.
+- Compare the Deployment's desired image with the GitOps manifest image.
+  During a rollout, old and new Pods may both serve requests; this snapshot
+  does not show which image served any particular request.
+- The desired image and applied manifest are release selections, not proof of
+  what ran in a Pod. An unavailable observation gives no deployment evidence.
 - A successful Flux reconciliation is not proof that the application was healthy.
 - Recent Flux history may omit older releases; do not invent a comparison digest.
 - A Flux Git revision or manifest digest is not a container image digest.
@@ -96,7 +105,10 @@ Rules:
 - Distinguish service-wide metrics from endpoint-specific alerts.
 - Distinguish historical evidence from current measurements.
 - Treat Flux status as a current observation, not proof of what ran at alert time.
-- A manifest image digest does not establish that the image ran in a Pod.
+- Deployment observations were captured at webhook receipt; state their
+  observed_at time and any delay from alert.started_at before linking a release.
+- The Deployment's desired image and manifest digest do not establish which
+  image ran in a Pod or served a request during a rollout.
 - A prior successful Flux revision is only a comparison candidate until health
   evidence supports calling it a last known good release.
 - Historical release evidence uses a different time window than incident

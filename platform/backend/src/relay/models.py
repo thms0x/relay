@@ -58,6 +58,7 @@ class AlertEventRecord(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     labels: Mapped[dict[str, str]] = mapped_column(JSONB)
     annotations: Mapped[dict[str, str]] = mapped_column(JSONB)
+    deployment_evidence: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class InvestigationRecord(Base):

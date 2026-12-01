@@ -22,6 +22,9 @@ subjects:
   - kind: ServiceAccount
     name: relay-worker
     namespace: relay-system
+  - kind: ServiceAccount
+    name: relay-api
+    namespace: relay-system
 roleRef:
   kind: Role
   name: relay-flux-reader

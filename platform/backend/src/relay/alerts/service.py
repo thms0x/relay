@@ -11,7 +11,10 @@ class AlertService:
         self.repository = repository
 
     async def process_alert(
-        self, alert: AltertManagerAlert, received_at: datetime | None = None
+        self,
+        alert: AltertManagerAlert,
+        received_at: datetime | None = None,
+        deployment_evidence: dict | None = None,
     ) -> tuple[Alert, bool]:
         received_at = received_at or datetime.now(timezone.utc)
         resolved = alert.status == "resolved"
@@ -66,6 +69,7 @@ class AlertService:
                 received_at=received_at,
                 labels=alert.labels,
                 annotations=alert.annotations,
+                deployment_evidence=deployment_evidence,
             )
         )
         return Alert.model_validate(saved), inserted and not resolved

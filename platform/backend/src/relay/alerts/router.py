@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from relay.alerts.deployment import capture_demo_deployments
 from relay.alerts.repository import AlertRepository
 from relay.alerts.schemas import Alert, AlertEvent, AlertManagerWebhook
 from relay.alerts.service import AlertService
@@ -18,6 +19,13 @@ async def receive_alert(
 ):
     service = AlertService(AlertRepository(session))
     received_at = datetime.now(timezone.utc)
+    deployment_evidence = await capture_demo_deployments(
+        {
+            alert.labels.get("service", "Unknown service")
+            for alert in payload.alerts
+            if alert.status == "firing"
+        }
+    )
     alerts = {}
     created = 0
 
@@ -28,7 +36,13 @@ async def receive_alert(
             key=lambda item: (item[1].fingerprint, item[1].startsAt),
         )
         for index, alert in ordered:
-            saved, was_created = await service.process_alert(alert, received_at)
+            saved, was_created = await service.process_alert(
+                alert,
+                received_at,
+                deployment_evidence.get(alert.labels.get("service", "Unknown service"))
+                if alert.status == "firing"
+                else None,
+            )
             if alert.status == "firing":
                 alerts[index] = saved
                 created += 1 if was_created else 0

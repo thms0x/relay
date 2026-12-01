@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: relay-demo-deployment-reader
+  namespace: relay-demo
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["gateway", "checkout", "inventory"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: relay-demo-deployment-reader
+  namespace: relay-demo
+subjects:
+  - kind: ServiceAccount
+    name: relay-api
+    namespace: relay-system
+roleRef:
+  kind: Role
+  name: relay-demo-deployment-reader
+  apiGroup: rbac.authorization.k8s.io

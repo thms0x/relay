@@ -16,6 +16,7 @@ from relay.investigations.schemas import (
     RunSummary,
 )
 from relay.models import (
+    AlertEventRecord,
     AlertRecord,
     InvestigationAlertRecord,
     InvestigationRecord,
@@ -131,8 +132,31 @@ class InvestigationService:
         previous = await self.latest_run(record.id)
         if previous and previous.status in ("queued", "running"):
             raise HTTPException(409, "An investigation run is already active")
+        observations = []
+        for alert in alerts:
+            first_firing = await self.session.scalar(
+                select(AlertEventRecord)
+                .where(
+                    AlertEventRecord.alert_id == alert.id,
+                    AlertEventRecord.status == "firing",
+                )
+                .order_by(AlertEventRecord.received_at, AlertEventRecord.id)
+                .limit(1)
+            )
+            observations.append(
+                {
+                    "alert_id": str(alert.id),
+                    "event_received_at": first_firing.received_at.isoformat()
+                    if first_firing
+                    else None,
+                    "deployment_evidence": first_firing.deployment_evidence
+                    if first_firing
+                    else None,
+                }
+            )
         snapshot = {
             "alerts": [Alert.model_validate(a).model_dump(mode="json") for a in alerts],
+            "deployment_observations": observations,
             "window_start": record.window_start.isoformat(),
             "window_end": record.window_end.isoformat(),
         }

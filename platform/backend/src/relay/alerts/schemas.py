@@ -67,3 +67,4 @@ class AlertEvent(BaseModel):
     received_at: datetime
     labels: dict[str, str]
     annotations: dict[str, str]
+    deployment_evidence: dict | None = None

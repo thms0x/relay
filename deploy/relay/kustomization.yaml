@@ -7,3 +7,4 @@ resources:
   - init.yaml
   - api.yaml
   - worker.yaml
+  - api-serviceaccount.yaml
