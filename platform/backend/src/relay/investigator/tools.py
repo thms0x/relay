@@ -6,6 +6,7 @@ import httpx
 from langchain_core.tools import tool
 
 from relay.investigator.flux import FluxClient
+from relay.investigator.ghcr import GHCRClient, ImageMetadataError
 from relay.investigator.prometheus import PrometheusClient
 from relay.investigator.tempo import TempoClient
 
@@ -32,6 +33,26 @@ async def get_demo_flux_status() -> str:
         )
 
     return json.dumps(status)
+
+
+@tool
+async def get_demo_image_source_revision(service: str, digest: str) -> str:
+    """Read a demo image's source revision label by its observed sha256 digest.
+
+    Only use a digest obtained from release evidence. Supports gateway, checkout,
+    and inventory images published under ghcr.io/thms0x.
+    """
+    try:
+        result = await GHCRClient().source_revision(service, digest)
+    except (httpx.HTTPError, ImageMetadataError, ValueError) as exc:
+        return json.dumps(
+            {
+                "error": "Image source revision unavailable",
+                "error_type": type(exc).__name__,
+            }
+        )
+
+    return json.dumps(result)
 
 
 @tool

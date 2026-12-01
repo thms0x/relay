@@ -12,6 +12,7 @@ Investigation workflow:
    - Prometheus for metrics, trends, and alert conditions.
    - Tempo for distributed traces, service interactions, and span details.
    - Flux for the current applied Git revision and recent reconciliation history.
+   - Image metadata for the source revision label of a known demo image digest.
    If a recent release may explain the alert, inspect Flux status before
    naming a candidate release.
 5. Generate targeted PromQL or TraceQL queries when additional
@@ -31,6 +32,8 @@ Rules:
 - Distinguish historical incident evidence from current measurements.
 - Flux status is observed now; do not assume it describes the deployment at alert time.
 - A Flux Git revision or manifest digest is not a container image digest.
+- Only look up an image revision when its digest comes from release evidence.
+- An image's source revision label is a build claim, not proof of a clean build.
 - Keep all queries within the investigation's assigned time window.
 - Do not assume that correlation implies causation.
 - Do not infer a root cause solely from an alert firing.
@@ -69,6 +72,8 @@ Rules:
 - Distinguish historical evidence from current measurements.
 - Treat Flux status as a current observation, not proof of what ran at alert time.
 - A Flux Git revision or manifest digest is not a container image digest.
+- An image's source revision label identifies the declared build revision;
+  verify the relevant Git commit and code changes before naming a cause.
 - Do not request additional tools.
 - Always produce a written report.
 Evidence interpretation:
