@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import re
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import yaml
@@ -17,6 +18,9 @@ APPLIED_REVISION = re.compile(r"main@sha1:([0-9a-f]{40})\Z")
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_HISTORY_ENTRIES = 5
+RELEASE_SETTLE = timedelta(minutes=7)
+RELEASE_SAMPLE = timedelta(minutes=30)
+MIN_RELEASE_SAMPLE = timedelta(minutes=5)
 
 
 class ReleaseLookupError(ValueError):
@@ -204,4 +208,61 @@ async def recent_applied_images(
         "flux_history_entries_considered": min(len(history), MAX_HISTORY_ENTRIES),
         "flux_history_at_limit": len(history) >= MAX_HISTORY_ENTRIES,
         "history_scope": "Recent Flux reconciliation snapshots only; not a complete release history or health check",
+    }
+
+
+def historical_release_window(service: str, revision: str, flux_status: dict) -> dict:
+    """Bound telemetry to a prior successful Flux revision's early lifetime."""
+    if service not in REPOSITORIES:
+        raise ReleaseLookupError("Unknown demo service")
+    if not isinstance(revision, str) or not APPLIED_REVISION.fullmatch(revision):
+        raise ReleaseLookupError("Invalid GitOps revision")
+    if revision == flux_status.get("last_applied_revision"):
+        raise ReleaseLookupError("Use incident tools for the current revision")
+
+    snapshots = []
+    history = flux_status.get("history") or []
+    if not isinstance(history, list):
+        history = []
+    for item in history[:MAX_HISTORY_ENTRIES]:
+        if not isinstance(item, dict):
+            continue
+        if item.get("lastReconciledStatus") != "ReconciliationSucceeded":
+            continue
+        metadata = item.get("metadata")
+        candidate = metadata.get("revision") if isinstance(metadata, dict) else None
+        first = item.get("firstReconciled")
+        if not isinstance(candidate, str) or not APPLIED_REVISION.fullmatch(candidate):
+            continue
+        if not isinstance(first, str):
+            continue
+        try:
+            started = datetime.fromisoformat(first.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if started.tzinfo is None:
+            continue
+        snapshots.append((candidate, started.astimezone(timezone.utc)))
+
+    matching = [started for candidate, started in snapshots if candidate == revision]
+    if len(matching) != 1:
+        raise ReleaseLookupError("Revision is absent from successful Flux history")
+
+    first_reconciled = matching[0]
+    later = [started for _, started in snapshots if started > first_reconciled]
+    if not later:
+        raise ReleaseLookupError("No later successful revision bounds this release")
+
+    start = first_reconciled + RELEASE_SETTLE
+    end = min(first_reconciled + RELEASE_SETTLE + RELEASE_SAMPLE, min(later))
+    if end - start < MIN_RELEASE_SAMPLE:
+        raise ReleaseLookupError("Release interval is too short to sample")
+
+    return {
+        "service": service,
+        "applied_revision": revision,
+        "flux_observed_at": flux_status.get("observed_at"),
+        "flux_revision_first_reconciled": first_reconciled.isoformat(),
+        "window_start": start,
+        "window_end": end,
     }

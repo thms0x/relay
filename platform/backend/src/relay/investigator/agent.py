@@ -21,6 +21,7 @@ from relay.investigator.tools import (
     make_instant_query_tool,
     make_tempo_tools,
     make_window_query_tool,
+    query_historical_release_metrics,
 )
 
 
@@ -36,6 +37,7 @@ def build_agent(start: datetime, end: datetime, store):
         discover_label_values,
         make_instant_query_tool(end),
         make_window_query_tool(start, end),
+        query_historical_release_metrics,
         *make_tempo_tools(tempo, start, end),
     ]
 

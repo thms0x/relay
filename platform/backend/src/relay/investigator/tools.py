@@ -11,6 +11,8 @@ from relay.investigator.prometheus import PrometheusClient
 from relay.investigator.release import (
     REPOSITORIES,
     GitHubManifestClient,
+    ReleaseLookupError,
+    historical_release_window,
     recent_applied_images,
 )
 from relay.investigator.tempo import TempoClient
@@ -178,34 +180,79 @@ def make_window_query_tool(start: datetime, end: datetime):
             step="30s",
         )
 
-        series = []
-
-        for item in results[:10]:
-            series.append(
-                {
-                    "metric": item["metric"],
-                    "samples": [
-                        {
-                            "time_utc": datetime.fromtimestamp(
-                                float(timestamp), tz=timezone.utc
-                            ).isoformat(),
-                            "value": value,
-                        }
-                        for timestamp, value in item["values"][:25]
-                    ],
-                }
-            )
-
         return json.dumps(
             {
                 "query": expression,
                 "window_start": start.isoformat(),
                 "window_end": end.isoformat(),
-                "series": series,
+                "series": _metric_series(results),
             }
         )
 
     return query_incident_metrics
+
+
+def _metric_series(results: list[dict]) -> list[dict]:
+    return [
+        {
+            "metric": item["metric"],
+            "samples": [
+                {
+                    "time_utc": datetime.fromtimestamp(
+                        float(timestamp), tz=timezone.utc
+                    ).isoformat(),
+                    "value": value,
+                }
+                for timestamp, value in item["values"][:25]
+            ],
+        }
+        for item in results[:10]
+    ]
+
+
+@tool
+async def query_historical_release_metrics(
+    service: str, applied_revision: str, expression: str
+) -> str:
+    """Query Prometheus around a prior successful Flux revision.
+
+    The revision must appear in recent successful Flux history. The tool chooses
+    a bounded window after that revision's first reconciliation. Use service-
+    scoped PromQL with up to a five-minute lookback, and check request volume
+    before calling a release healthy.
+    """
+    if not expression.strip() or len(expression) > 500:
+        return json.dumps({"error": "Invalid PromQL expression"})
+    try:
+        status = await FluxClient().get_demo_status()
+        window = historical_release_window(service, applied_revision, status)
+    except ReleaseLookupError as exc:
+        return json.dumps(
+            {"error": "Historical release window unavailable", "reason": str(exc)}
+        )
+    except (httpx.HTTPError, OSError) as exc:
+        return json.dumps(
+            {
+                "error": "Historical release window unavailable",
+                "error_type": type(exc).__name__,
+            }
+        )
+
+    results = await get_prometheus().range_query(
+        expression=expression,
+        start=window["window_start"],
+        end=window["window_end"],
+        step="90s",
+    )
+    return json.dumps(
+        {
+            **window,
+            "window_start": window["window_start"].isoformat(),
+            "window_end": window["window_end"].isoformat(),
+            "query": expression,
+            "series": _metric_series(results),
+        }
+    )
 
 
 def make_tempo_tools(tempo: TempoClient, start: datetime, end: datetime):
@@ -274,8 +321,77 @@ def make_tempo_tools(tempo: TempoClient, start: datetime, end: datetime):
         )
 
     @tool
+    async def search_historical_release_traces(
+        service: str, applied_revision: str
+    ) -> str:
+        """Find error and general service traces during an earlier Flux release.
+
+        Only revisions in recent successful Flux history are accepted. Returned
+        trace IDs can be inspected with inspect_incident_trace.
+        """
+        try:
+            status = await FluxClient().get_demo_status()
+            window = historical_release_window(service, applied_revision, status)
+        except ReleaseLookupError as exc:
+            return json.dumps(
+                {"error": "Historical release window unavailable", "reason": str(exc)}
+            )
+        except (httpx.HTTPError, OSError) as exc:
+            return json.dumps(
+                {
+                    "error": "Historical release window unavailable",
+                    "error_type": type(exc).__name__,
+                }
+            )
+
+        try:
+            errors = await tempo.search_error_traces(
+                service, window["window_start"], window["window_end"], limit=5
+            )
+            samples = await tempo.search_traces(
+                service, window["window_start"], window["window_end"], limit=5
+            )
+        except httpx.HTTPError as exc:
+            return json.dumps(
+                {
+                    "error": "Historical Tempo search failed",
+                    "error_type": type(exc).__name__,
+                }
+            )
+
+        def summarize(items: list[dict]) -> list[dict]:
+            found = []
+            for item in items[:5]:
+                trace_id = item.get("traceID")
+                if not isinstance(trace_id, str) or not re.fullmatch(
+                    r"[0-9a-fA-F]{32}", trace_id
+                ):
+                    continue
+                allowed_trace_ids.add(trace_id.lower())
+                found.append(
+                    {
+                        "trace_id": trace_id,
+                        "root_service": item.get("rootServiceName"),
+                        "root_name": item.get("rootTraceName"),
+                        "duration_ms": item.get("durationMs"),
+                    }
+                )
+            return found
+
+        return json.dumps(
+            {
+                **window,
+                "window_start": window["window_start"].isoformat(),
+                "window_end": window["window_end"].isoformat(),
+                "error_traces": summarize(errors),
+                "service_traces": summarize(samples),
+                "trace_search_limit_per_scope": 5,
+            }
+        )
+
+    @tool
     async def inspect_incident_trace(trace_id: str) -> str:
-        """Inspect an actual distributed trace found by search_incident_traces.
+        """Inspect a trace found by incident or historical release search.
 
         Returns service names, operations, HTTP statuses, durations,
         parent span IDs, and recorded exceptions.
@@ -368,4 +484,8 @@ def make_tempo_tools(tempo: TempoClient, start: datetime, end: datetime):
             }
         )
 
-    return [search_incident_traces, inspect_incident_trace]
+    return [
+        search_incident_traces,
+        search_historical_release_traces,
+        inspect_incident_trace,
+    ]
