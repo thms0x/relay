@@ -6,6 +6,9 @@ demo alert rules. Alertmanager delivers firing and resolved notifications to
 the Relay API in `relay-system`. The application exports traces through the
 OpenTelemetry collector to Tempo; Grafana has a Tempo datasource.
 
+Relay's API and worker run separately in `relay-system`; follow the
+[Relay Kubernetes guide](../relay/README.md) before testing alert delivery.
+
 ## Pull the published images into kind
 
 Install kind and create a cluster if one does not already exist:
@@ -102,8 +105,11 @@ kubectl -n relay-demo rollout status deployment/inventory
 
 The API should show one `InventoryUnavailable` occurrence after Alertmanager
 delivers the webhook. Restoring inventory produces a resolved notification.
-Relay stores these alerts, but automatic GitHub issue creation is a later
-milestone.
+Relay stores the alert and automatically queues one investigation for each new
+firing occurrence. Duplicate and resolved notifications do not queue another
+run. Open `GET /investigations` on the forwarded Relay API, or use the frontend,
+to follow the worker's saved evidence and report. Automatic GitHub issue
+creation and rollback pull requests are later milestones.
 
 The Compose checkout failure injection also works in kind. Forward checkout
 directly with `kubectl -n relay-demo port-forward service/checkout 18002:8000`,
@@ -124,7 +130,40 @@ done
 The requests span multiple 15-second scrapes, so Prometheus can measure more
 than 10 failures in two minutes. The gateway does not forward the test header.
 The `HighCheckoutErrorRate` rule should fire after its 30-second hold time and
-Alertmanager should deliver it to the same Relay `/alerts` endpoint.
+Alertmanager should deliver it to the same Relay `/alerts` endpoint and the
+new firing occurrence should start an investigation. This header-based failure
+test does not change the deployed image, so it cannot identify a faulty release
+commit.
+
+## Let Flux manage the demo release
+
+After the demo and Relay namespaces are configured, install Flux and apply the
+repository source, demo Kustomization, and read-only Role and RoleBinding for
+Relay:
+
+```sh
+flux install
+kubectl apply -f deploy/flux/source.yaml
+kubectl apply -f deploy/flux/demo.yaml
+kubectl apply -f deploy/flux/relay-reader-rbac.yaml
+flux get sources git
+flux get kustomizations
+```
+
+Run these commands from the repository root. The source follows `main` and
+the Kustomization reconciles `deploy/demo/` every minute. A GitOps release is a
+commit that changes a pinned image digest in the demo manifests. Publish the
+image to GHCR before pushing the manifest change, then verify both Flux status
+and the workload image:
+
+```sh
+kubectl -n relay-demo rollout status deployment/checkout
+kubectl -n relay-demo get deployment checkout -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+```
+
+Flux `Ready=True` means the manifests reconciled; it does not establish that
+the application is healthy. Send a normal checkout request and inspect the
+Prometheus alert and Relay investigation after each test release.
 
 To inspect traces, run `kubectl -n relay-demo port-forward service/grafana
 13000:3000`, then open `http://127.0.0.1:13000` and sign in as `admin` with

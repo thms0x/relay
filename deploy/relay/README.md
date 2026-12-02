@@ -1,7 +1,7 @@
-# Relay webhook receiver in kind
+# Relay on Kubernetes
 
-This local deployment runs Relay's API, investigation worker, and a separate
-PostgreSQL database in the `relay-system` namespace. Alertmanager in
+This local deployment runs Relay's API, LangGraph investigation worker, and a
+separate PostgreSQL database in the `relay-system` namespace. Alertmanager in
 `relay-demo` sends webhooks to
 `relay-api.relay-system.svc.cluster.local:8000`. It uses a fresh database;
 existing alerts in the Compose database are not copied into it.
