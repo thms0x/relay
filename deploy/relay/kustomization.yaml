@@ -8,3 +8,4 @@ resources:
   - api.yaml
   - worker.yaml
   - api-serviceaccount.yaml
+  - worker-serviceaccount.yaml
