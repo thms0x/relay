@@ -21,6 +21,12 @@ class OrderRequest(BaseModel):
 
 @app.post("/orders")
 async def create_order(order: OrderRequest, request: Request):
+    if order.sku == "mouse":
+      raise HTTPException(
+          status_code=503,
+          detail="Demo regression: mouse checkout unavailable",
+    )
+
     if (
         os.getenv("ENABLE_FAILURE_INJECTION") == "true"
         and (
