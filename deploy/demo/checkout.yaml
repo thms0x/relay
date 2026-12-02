@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: checkout
-          image: ghcr.io/thms0x/relay-demo-checkout@sha256:7a06ba3475121301d93715689f8bd86c3f3b615ded8d2a47b2c6dcd2ff5aaca7
+          image: ghcr.io/thms0x/relay-demo-checkout@sha256:361bf393a3425c57892ef9cae2e13b6682d5a6aa6cbe9acd8b9772c9c6666b7e
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
