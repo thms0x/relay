@@ -188,7 +188,7 @@ The worker uses PostgreSQL as its queue; no additional queue dependency is requi
 | `GET /alerts`, `GET /alerts/{id}`                 | Read stored alert occurrences.                                                         |
 | `GET /alerts/{id}/events`                         | Read delivery history.                                                                 |
 | `POST /investigations`                            | Create a case and queue its first run atomically; HTTP 202 and a Location header.      |
-| `GET /investigations`, `GET /investigations/{id}` | Read cases with latest-run summaries; details include linked alerts.                   |
+| `GET /investigations`, `GET /investigations/{id}` | Read cases with latest-run summaries; details include linked alerts. Add `?alert_id={id}` to the list to show cases linked to one alert. |
 | `GET /investigations/{id}/runs`                   | Read run summaries, newest first.                                                      |
 | `POST /investigations/{id}/runs`                  | Queue another run; HTTP 202, or 409 if another run is active.                          |
 | `GET /investigations/{id}/runs/{run_id}`          | Read the saved report, input snapshot, model, and usage.                               |

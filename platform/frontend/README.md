@@ -13,8 +13,10 @@ flowchart TD
     router --> cases["/investigations<br/>Investigations"]
     router --> create["/investigations/new<br/>NewInvestigation"]
     router --> detail["/investigations/:id<br/>InvestigationDetailPage → CaseContent"]
-    alerts --> reads["useResource(load)"]
-    create --> reads
+    alerts --> linked["GET /investigations?alert_id=...<br/>linked cases and status"]
+    alerts --> polling["usePollingResource(load)"]
+    linked --> polling
+    create --> reads["useResource(load)"]
     detail --> reads
     cases --> polling["usePollingResource(load)"]
     detail --> polling
@@ -26,13 +28,18 @@ flowchart TD
     rerun --> client
     client --> proxy["/api/*<br/>Vite proxy in development<br/>Nginx proxy in Docker"]
     proxy --> api["FastAPI<br/>/alerts, /investigations, nested runs/evidence"]
+    alertmanager["Alertmanager firing webhook"] --> api
+    api --> queued["Automatic case and queued run"]
+    queued --> polling
 ```
 
 [`App.tsx`](src/App.tsx) maps URLs to pages. [`Investigations.tsx`](src/pages/Investigations.tsx) contains the investigation list, form, and detail components. [`api/client.ts`](src/api/client.ts) centralizes HTTP calls and turns network, HTTP, and unexpected-content errors into `ApiError`. With the default `/api` configuration, the proxy removes that prefix before forwarding to FastAPI.
 
-### Creating an investigation and rerunning it
+### Automatic and manual investigations
 
-The form loads alerts with `useResource(listAlerts)`, derives an initial window with `defaultWindow()`, and validates that at least one alert is selected and the UTC window is positive and at most 24 hours.
+When Alertmanager delivers a new firing alert, the backend creates a case and queues its first run. The alerts page updates automatically, and each alert detail page lists its linked investigations and current run status. The browser only reads this saved state; leaving the page does not interrupt the worker.
+
+The form remains available for older alerts, multiple alerts in one case, or a custom observation window. It loads alerts with `useResource(listAlerts)`, derives an initial window with `defaultWindow()`, and validates that at least one alert is selected and the UTC window is positive and at most 24 hours.
 
 ```mermaid
 sequenceDiagram
@@ -86,7 +93,7 @@ flowchart TD
     delay --> poll
 ```
 
-Changing the selected run reloads its report and evidence. A status change refreshes both reads; a heartbeat change also refreshes evidence. [`use-polling-resource.ts`](src/hooks/use-polling-resource.ts) keeps the last successful data if a poll fails and continues polling while mounted, including after completion. [`use-resource.ts`](src/hooks/use-resource.ts) supports explicit reloads. Both hooks abort outstanding reads on cleanup; the polling hook also clears its timer. Closing the page leaves backend work running, and reopening it reads the persisted results.
+Changing the selected run reloads its report and evidence. A status change refreshes both reads; a heartbeat change also refreshes evidence. [`use-polling-resource.ts`](src/hooks/use-polling-resource.ts) refreshes the alert dashboard, alert details, linked investigations, case list, and run status while mounted. It keeps the last successful data if a poll fails and supports a manual refresh. [`use-resource.ts`](src/hooks/use-resource.ts) handles other reads. Both hooks abort outstanding reads on cleanup; the polling hook also clears its timer. Closing the page leaves backend work running, and reopening it reads the persisted results.
 
 ## Run with Docker
 
@@ -127,7 +134,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open the local URL printed by Vite. The default `/api` proxy forwards to `http://127.0.0.1:8001`, the host port in the backend's existing Compose file. No backend or CORS changes are needed.
+Open the local URL printed by Vite. The default `/api` proxy forwards to `http://127.0.0.1:8001`, the host port in the backend's existing Compose file. Run the updated backend so the alert detail page can read `/investigations?alert_id=...`.
 
 | Variable            | Default                 | Purpose                                                                                                                            |
 | ------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -138,13 +145,13 @@ Never put credentials or model API keys in `VITE_` variables; they are public. R
 
 ## Features and API
 
-- **Alerts**: date-grouped alert occurrences with search/filtering, firing/resolved counts, an activity chart, original metadata, and delivery history. Legacy `/incidents` browser URLs redirect to `/alerts`.
-- **Investigations**: persistent cases created from one or more selected alerts, with an editable shared UTC observation window of at most 24 hours. Alerts can be reused across cases. Selecting an alert starts with its start time plus/minus five minutes; legacy unknown starts use receipt time.
+- **Alerts**: live date-grouped alert occurrences with search/filtering, firing/resolved counts, an activity chart, original metadata, delivery history, and linked investigations. Legacy `/incidents` browser URLs redirect to `/alerts`.
+- **Investigations**: new firing alerts are investigated automatically. Manual cases remain available for one or more selected alerts with an editable shared UTC observation window of at most 24 hours. Alerts can be reused across cases. Selecting an alert starts with its start time plus/minus five minutes; legacy unknown starts use receipt time.
 - **Run history**: queued/running/completed/failed agent runs, saved reports, model usage, baseline metrics, trace/rule responses, and individual tool evidence. Older runs remain selectable after reruns. Alert resolution is independent of run completion.
 - Background jobs continue after navigation or browser closure. Polling restores progress from PostgreSQL after reload; report and evidence reads are separate. Failed runs retain previously collected evidence.
 - Safe Markdown rendering, copy/download actions, expandable queries/samples and evidence records, responsive layouts, keyboard navigation, visible focus, and accessible loading/error states.
 
-`src/api/types.ts` mirrors the alert and investigation backend schemas. Reads use `/alerts`, `/alerts/{id}/events`, `/investigations`, `/investigations/{id}`, and nested `/runs/{run_id}` and `/evidence` resources. Creating a case posts `{alert_ids, title?, window_start, window_end}` to `/investigations`; rerunning posts to `/investigations/{id}/runs`. Both return HTTP 202 and require a UUID `Idempotency-Key`. The form retains its key when retrying the same submission. HTTP 409 indicates an active run or a conflicting request key. The old incident API is removed; update the frontend/backend together.
+`src/api/types.ts` mirrors the alert and investigation backend schemas. Reads use `/alerts`, `/alerts/{id}/events`, `/investigations`, `/investigations?alert_id={id}`, `/investigations/{id}`, and nested `/runs/{run_id}` and `/evidence` resources. Creating a manual case posts `{alert_ids, title?, window_start, window_end}` to `/investigations`; rerunning posts to `/investigations/{id}/runs`. Both return HTTP 202 and require a UUID `Idempotency-Key`. The form retains its key when retrying the same submission. HTTP 409 indicates an active run or a conflicting request key. The old incident API is removed; update the frontend/backend together.
 
 There is no browser-memory report store or requirement to keep a tab open. The server worker must be running to process queued jobs. Cancellation and editing case membership/windows are outside this version. List endpoints return summaries without report/evidence bodies; filtering still uses the returned alert list.
 

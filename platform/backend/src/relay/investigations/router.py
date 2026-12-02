@@ -16,6 +16,7 @@ from relay.investigations.schemas import (
 )
 from relay.investigations.service import InvestigationService
 from relay.models import (
+    InvestigationAlertRecord,
     InvestigationEvidenceRecord,
     InvestigationRecord,
     InvestigationRunRecord,
@@ -41,11 +42,18 @@ async def create(
 
 
 @router.get("", response_model=list[Investigation])
-async def list_investigations(session: AsyncSession = Depends(get_db)):
+async def list_investigations(
+    alert_id: UUID | None = None, session: AsyncSession = Depends(get_db)
+):
     service = InvestigationService(session)
+    statement = select(InvestigationRecord)
+    if alert_id is not None:
+        statement = statement.join(InvestigationAlertRecord).where(
+            InvestigationAlertRecord.alert_id == alert_id
+        )
     records = list(
         await session.scalars(
-            select(InvestigationRecord).order_by(
+            statement.order_by(
                 InvestigationRecord.created_at.desc(), InvestigationRecord.id
             )
         )

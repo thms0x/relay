@@ -22,6 +22,9 @@ async function mockApi(page: Page) {
     }),
   )
   await page.route('**/api/investigations', (route) => route.fulfill({ json: [investigation] }))
+  await page.route('**/api/investigations?alert_id=*', (route) =>
+    route.fulfill({ json: [investigation] }),
+  )
   await page.route(`**/api/investigations/${investigation.id}`, (route) =>
     route.fulfill({ json: investigationDetail }),
   )
@@ -50,8 +53,8 @@ test('Relay branding and page titles follow navigation', async ({ page }) => {
   await expect(page).toHaveTitle('Alerts · Relay')
   await brand.click()
   await expect(page).toHaveTitle('Investigations · Relay')
-  await page.getByRole('link', { name: 'New investigation', exact: true }).click()
-  await expect(page).toHaveTitle('New investigation · Relay')
+  await page.getByRole('link', { name: 'New manual investigation', exact: true }).click()
+  await expect(page).toHaveTitle('New manual investigation · Relay')
   await expect(page.locator('.app-footer')).toContainText('Relay')
 })
 
@@ -78,6 +81,30 @@ test('alerts dashboard filters and restores navigation, and old links redirect',
   await page.goto(`/incidents/${alert.id}`)
   await expect(page).toHaveURL(new RegExp(`/alerts/${alert.id}$`))
   await page.screenshot({ path: testInfo.outputPath('alert.png'), fullPage: true })
+})
+
+test('new alerts and linked investigation status appear without a manual refresh', async ({
+  page,
+}) => {
+  let visibleAlerts: typeof alerts = []
+  await page.route('**/api/alerts', (route) => route.fulfill({ json: visibleAlerts }))
+  await page.goto('/alerts')
+  await expect(page.getByText('A clear place to start')).toBeVisible()
+  visibleAlerts = alerts
+  await expect(page.locator('.alert-row')).toHaveCount(alerts.length)
+
+  let status: RunSummary['status'] = 'queued'
+  await page.route('**/api/investigations?alert_id=*', (route) =>
+    route.fulfill({ json: [{ ...investigation, latest_run: { ...run, status } }] }),
+  )
+  await page.goto(`/alerts/${alert.id}`)
+  const linked = page.getByRole('link', { name: /Checkout investigation/ })
+  await expect(linked).toContainText('Queued')
+  await expect(page.getByRole('link', { name: 'Start manual investigation' })).toBeVisible()
+  status = 'completed'
+  await expect(linked).toContainText('Completed')
+  await linked.click()
+  await expect(page.getByRole('heading', { name: 'Findings', exact: true })).toBeVisible()
 })
 
 test('selects reusable alerts, confirms UTC window, and submits one queued case', async ({

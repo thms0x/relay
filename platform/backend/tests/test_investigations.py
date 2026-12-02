@@ -340,6 +340,14 @@ class InvestigationTests(PostgreSQLCase):
                 (await client.get("/alerts")).json()[0]["id"], str(alert.id)
             )
             self.assertEqual(len((await client.get("/investigations")).json()), 1)
+            linked = await client.get(
+                "/investigations", params={"alert_id": str(alert.id)}
+            )
+            self.assertEqual([item["id"] for item in linked.json()], [case_id])
+            missing = await client.get(
+                "/investigations", params={"alert_id": str(uuid4())}
+            )
+            self.assertEqual(missing.json(), [])
             self.assertEqual(
                 len((await client.get(f"/investigations/{case_id}/runs")).json()), 1
             )

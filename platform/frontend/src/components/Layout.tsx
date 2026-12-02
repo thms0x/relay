@@ -8,7 +8,7 @@ export function Layout() {
     const section = pathname.startsWith('/alerts')
       ? 'Alerts'
       : pathname === '/investigations/new'
-        ? 'New investigation'
+        ? 'New manual investigation'
         : 'Investigations'
     document.title = `${section} · Relay`
     window.scrollTo(0, 0)

@@ -49,7 +49,7 @@ def build_agent(start: datetime, end: datetime, store):
         model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
         temperature=0,
         reasoning_effort="low",
-        max_tokens=4096,
+        max_tokens=3072,
     )
 
     def record_tool(original):
@@ -84,7 +84,11 @@ def build_agent(start: datetime, end: datetime, store):
         return original.model_copy(update={"coroutine": recorded})
 
     tools = [record_tool(item) for item in tools]
-    model_with_tools = model.bind_tools(tools, parallel_tool_calls=False)
+    # Tool selection needs a short response. Reserve the larger output budget
+    # for the final report so growing evidence does not exceed provider limits.
+    model_with_tools = model.bind_tools(
+        tools, parallel_tool_calls=False, max_tokens=1024
+    )
     model_name = f"groq:{model.model_name}"
 
     async def invoke(recorded_model, messages, stage):

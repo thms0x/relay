@@ -1,8 +1,8 @@
 import { useCallback } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { getAlert, getAlertEvents, errorMessage } from '../api/client'
+import { getAlert, getAlertEvents, errorMessage, listAlertInvestigations } from '../api/client'
 import { Badge, ErrorState, LoadingState, Timestamp } from '../components/ui'
-import { useResource } from '../hooks/use-resource'
+import { usePollingResource } from '../hooks/use-polling-resource'
 
 export function AlertDetail() {
   const { id = '' } = useParams()
@@ -15,7 +15,12 @@ export function AlertDetail() {
     },
     [id],
   )
-  const { data, loading, error, reload } = useResource(load)
+  const { data, loading, error, reload } = usePollingResource(load)
+  const loadInvestigations = useCallback(
+    (signal: AbortSignal) => listAlertInvestigations(id, signal),
+    [id],
+  )
+  const investigations = usePollingResource(loadInvestigations)
   return (
     <div className="page detail-page">
       <nav className="breadcrumbs" aria-label="Breadcrumb">
@@ -24,27 +29,57 @@ export function AlertDetail() {
         </Link>
         <span> / Alert details</span>
       </nav>
-      {loading ? (
+      {loading && !data ? (
         <LoadingState />
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorState message={errorMessage(error)} retry={reload} />
       ) : (
         data && (
           <>
+            {Boolean(error) && <ErrorState message={errorMessage(error)} retry={reload} />}
             <div className="page-heading">
               <div>
                 <h1>{data.alert.title}</h1>
                 <p>{data.alert.summary}</p>
               </div>
-              <Link className="button button-primary" to={`/investigations/new?alert=${id}`}>
-                Investigate alert
-              </Link>
             </div>
             <div className="detail-metadata">
               <Badge value={data.alert.service} kind="service" />
               <Badge value={data.alert.severity} kind="severity" />
               <Badge value={data.alert.status} kind="status" />
             </div>
+            <section className="panel metadata-panel">
+              <h2>Investigations for this alert</h2>
+              <p className="alert-summary">
+                Relay starts an investigation when Alertmanager delivers a new firing alert. Run
+                status updates here automatically.
+              </p>
+              {Boolean(investigations.error) && (
+                <ErrorState message={errorMessage(investigations.error)} />
+              )}
+              {investigations.loading ? (
+                <LoadingState label="Loading linked investigations…" />
+              ) : investigations.data?.length ? (
+                <div className="alert-list">
+                  {investigations.data.map((item) => (
+                    <Link className="alert-row" to={`/investigations/${item.id}`} key={item.id}>
+                      <div className="alert-main">
+                        <h3>{item.title}</h3>
+                        <p>
+                          Created <Timestamp value={item.created_at} />
+                        </p>
+                      </div>
+                      {item.latest_run && <Badge value={item.latest_run.status} kind="status" />}
+                    </Link>
+                  ))}
+                </div>
+              ) : !investigations.error ? (
+                <p>No investigation is linked to this alert yet.</p>
+              ) : null}
+              <Link className="button button-secondary mt-4" to={`/investigations/new?alert=${id}`}>
+                Start manual investigation
+              </Link>
+            </section>
             <section className="panel metadata-panel">
               <h2>Original alert</h2>
               <dl className="metadata-list">

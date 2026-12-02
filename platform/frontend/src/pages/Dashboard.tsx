@@ -16,7 +16,7 @@ import {
 import { Link, useSearchParams } from 'react-router-dom'
 import { useState } from 'react'
 import { errorMessage, listAlerts } from '../api/client'
-import { useResource } from '../hooks/use-resource'
+import { usePollingResource } from '../hooks/use-polling-resource'
 import { ActivityChart } from '../components/ActivityChart'
 import { Badge, EmptyState, ErrorState, LoadingState } from '../components/ui'
 import {
@@ -31,10 +31,10 @@ import {
 import type { Filters, Period } from '../lib/alerts'
 
 export function Dashboard() {
-  const { data, error, loading, reload } = useResource(listAlerts)
+  const { data, error, loading, reload } = usePollingResource(listAlerts)
   const [params, setParams] = useSearchParams()
-  const [now, setNow] = useState(Date.now)
   const [visible, setVisible] = useState(50)
+  const now = Date.now()
   const period = params.get('period') || 'all'
   const filters: Filters = {
     status: params.get('status') || '',
@@ -53,7 +53,6 @@ export function Dashboard() {
       },
       { replace: true },
     )
-    setNow(Date.now())
     setVisible(50)
   }
   const alerts = data || []
@@ -70,7 +69,6 @@ export function Dashboard() {
   const clear = () => {
     setParams({})
     setVisible(50)
-    setNow(Date.now())
   }
   const stats = [
     {
@@ -108,30 +106,24 @@ export function Dashboard() {
         <div>
           <h1>Alerts</h1>
           <Link className="text-button" to="/investigations/new">
-            Investigate selected alerts
+            New manual investigation
           </Link>
-          <p>From the first alert to a clearer picture. Investigate with your telemetry.</p>
+          <p>New firing alerts start investigations automatically. This list updates live.</p>
         </div>
-        <button
-          className="button button-secondary"
-          disabled={loading}
-          onClick={() => {
-            setNow(Date.now())
-            reload()
-          }}
-        >
+        <button className="button button-secondary" disabled={loading} onClick={reload}>
           <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
           Refresh
         </button>
       </div>
-      {loading ? (
+      {loading && !data ? (
         <div className="panel">
           <LoadingState />
         </div>
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorState message={errorMessage(error)} retry={reload} />
       ) : (
         <>
+          {Boolean(error) && <ErrorState message={errorMessage(error)} retry={reload} />}
           <div className="stats-grid">
             {stats.map(({ label, value, icon: Icon, tone, note }) => (
               <section

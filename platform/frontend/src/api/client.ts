@@ -67,6 +67,8 @@ export const getAlertEvents = (id: string, signal?: AbortSignal) =>
   request<AlertEvent[]>(`/alerts/${encodeURIComponent(id)}/events`, { signal })
 export const listInvestigations = (signal?: AbortSignal) =>
   request<Investigation[]>('/investigations', { signal })
+export const listAlertInvestigations = (alertId: string, signal?: AbortSignal) =>
+  request<Investigation[]>(`/investigations?alert_id=${encodeURIComponent(alertId)}`, { signal })
 export const getInvestigation = (id: string, signal?: AbortSignal) =>
   request<InvestigationDetail>(`/investigations/${encodeURIComponent(id)}`, { signal })
 export const createInvestigation = (payload: CreateInvestigation, key: string) =>

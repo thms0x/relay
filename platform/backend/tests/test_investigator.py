@@ -290,14 +290,17 @@ class InvestigatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_agent_persists_tool_results_model_usage_and_report(self):
         telemetry, store = Telemetry(), MemoryStore()
+        model_options = {}
 
         class Model:
             model_name = "stub"
 
             def __init__(self, **kwargs):
                 self.calls = 0
+                model_options.update(kwargs)
 
             def bind_tools(self, tools, **kwargs):
+                model_options["tool_max_tokens"] = kwargs.get("max_tokens")
                 return self
 
             async def ainvoke(self, messages):
@@ -338,6 +341,8 @@ class InvestigatorTests(unittest.IsolatedAsyncioTestCase):
                 {"messages": [("human", "Investigate up")]}
             )
         self.assertIn("Saved findings", result["messages"][-1].content)
+        self.assertEqual(model_options["tool_max_tokens"], 1024)
+        self.assertEqual(model_options["max_tokens"], 3072)
         self.assertEqual(telemetry.windows, [(start, end)])
         tool = next(step for step in store.steps if step["source"] == "tool")
         self.assertEqual(tool["name"], "query_incident_metrics")

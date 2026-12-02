@@ -25,10 +25,13 @@ export function Investigations() {
       <div className="page-heading">
         <div>
           <h1>Investigations</h1>
-          <p>Saved cases, reports, and the evidence behind each finding.</p>
+          <p>
+            New firing alerts start investigations automatically. Follow each run and its evidence
+            here.
+          </p>
         </div>
         <Link to="/investigations/new" className="button button-primary">
-          New investigation
+          New manual investigation
         </Link>
       </div>
       {Boolean(error) && <ErrorState message={errorMessage(error)} />}
@@ -36,8 +39,8 @@ export function Investigations() {
         <LoadingState label="Loading investigations…" />
       ) : !data?.length ? (
         <section className="panel">
-          <EmptyState title="Start with your alerts">
-            Select one or more alerts to investigate their telemetry together.
+          <EmptyState title="Waiting for an alert">
+            New firing alerts appear here automatically. You can also start a manual investigation.
           </EmptyState>
         </section>
       ) : (
@@ -105,10 +108,10 @@ export function NewInvestigation() {
     <div className="page">
       <div className="page-heading">
         <div>
-          <h1>New investigation</h1>
+          <h1>New manual investigation</h1>
           <p>
-            Select alerts and confirm the observation window. Reports and evidence are saved
-            automatically.
+            Choose alerts and a custom observation window. Relay already investigates new firing
+            alerts automatically.
           </p>
         </div>
       </div>

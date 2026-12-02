@@ -543,7 +543,7 @@ h1 {
   min-width: 0;
   flex: 1;
 }
-.alert-main h4 {
+.alert-main :is(h2, h3, h4) {
   font-size: 12px;
   line-height: 1.5;
   font-weight: 620;
@@ -1550,7 +1550,7 @@ td {
     width: 39px;
     font-size: 10px;
   }
-  .alert-main h4 {
+  .alert-main :is(h2, h3, h4) {
     font-size: 11px;
   }
   .alert-main p {
