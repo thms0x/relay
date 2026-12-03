@@ -12,23 +12,27 @@ manually creating an incident.
 ## How it works
 
 ```mermaid
-flowchart LR
-    github["GitHub<br/>source and pinned manifests"] -->|desired release| flux["Flux"]
-    ghcr["GHCR<br/>container images"] --> demo["Demo services<br/>Gateway / Checkout / Inventory"]
-    flux -->|reconcile| demo
-    demo -->|metrics| prometheus["Prometheus"]
-    demo -->|traces| tempo["Tempo"]
-    prometheus -->|firing alert| alertmanager["Alertmanager"]
-    alertmanager -->|webhook| api["Relay API"]
-    api -->|alert, deployment observation, queued run| db[("PostgreSQL")]
-    db -->|claim run| worker["LangGraph investigation worker"]
-    worker -->|query| prometheus
-    worker -->|search| tempo
-    worker -->|inspect release history| flux
-    worker -->|read image revision| ghcr
-    worker -->|compare source commits| github
-    worker -->|save evidence and report| db
-    db -->|read results| ui["Relay web UI"]
+flowchart TB
+    release["GitOps release<br/>GitHub manifest pins a GHCR image"]
+    demo["Kubernetes demo<br/>Gateway · Checkout · Inventory"]
+    telemetry["Observability<br/>Prometheus metrics · Tempo traces"]
+    alertmanager["Alertmanager<br/>firing alert webhook"]
+    api["Relay API<br/>save alert and deployment observation"]
+    queued[("PostgreSQL<br/>queued investigation")]
+    worker["LangGraph worker<br/>investigate the alert"]
+    evidence["Evidence tools<br/>Prometheus · Tempo · Flux<br/>GHCR · GitHub"]
+    report[("PostgreSQL<br/>saved evidence and report")]
+    ui["Relay web UI<br/>review findings"]
+
+    release -->|Flux applies| demo
+    demo --> telemetry
+    telemetry -->|Prometheus rule fires| alertmanager
+    alertmanager --> api
+    api --> queued
+    queued --> worker
+    worker --> evidence
+    evidence --> report
+    report --> ui
 ```
 
 The worker compares telemetry with release evidence from Flux, Kubernetes,
