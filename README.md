@@ -13,27 +13,40 @@ manually creating an incident.
 
 ```mermaid
 flowchart TB
-    release["GitOps release<br/>GitHub manifest pins a GHCR image"]
-    demo["Kubernetes demo<br/>Gateway · Checkout · Inventory"]
-    telemetry["Observability<br/>Prometheus metrics · Tempo traces"]
-    alertmanager["Alertmanager<br/>firing alert webhook"]
-    api["Relay API<br/>save alert and deployment observation"]
-    queued[("PostgreSQL<br/>queued investigation")]
-    worker["LangGraph worker<br/>investigate the alert"]
-    evidence["Evidence tools<br/>Prometheus · Tempo · Flux<br/>GHCR · GitHub"]
-    report[("PostgreSQL<br/>saved evidence and report")]
-    ui["Relay web UI<br/>review findings"]
+    subgraph release["Release and demo workload"]
+        direction LR
+        github["GitHub<br/>source + manifests"] --> flux["Flux"]
+        ghcr["GHCR<br/>images"] --> demo["Gateway · Checkout · Inventory"]
+        flux -->|reconcile| demo
+    end
 
-    release -->|Flux applies| demo
-    demo --> telemetry
-    telemetry -->|Prometheus rule fires| alertmanager
-    alertmanager --> api
-    api --> queued
-    queued --> worker
-    worker --> evidence
-    evidence --> report
-    report --> ui
+    subgraph observability["Observability"]
+        direction LR
+        prometheus["Prometheus<br/>metrics + alert rules"] --> alertmanager["Alertmanager"]
+        tempo["Tempo<br/>traces"]
+    end
+
+    subgraph relay["Relay platform"]
+        direction LR
+        ui["Web UI"] -->|HTTP| api["FastAPI API"]
+        api <--> db[("PostgreSQL<br/>alerts · runs · evidence")]
+        worker["LangGraph worker"] <--> db
+    end
+
+    demo -->|metrics| prometheus
+    demo -->|traces| tempo
+    alertmanager -->|webhook| api
+    api -.->|deployment snapshot| demo
+    api -.->|Flux status| flux
+    worker -.->|metrics| prometheus
+    worker -.->|traces| tempo
+    worker -.->|release history| flux
+    worker -.->|image revision| ghcr
+    worker -.->|source diff| github
 ```
+
+Solid arrows show deployment, telemetry, and stored application data. Dashed
+arrows show read-only evidence collection during an investigation.
 
 The worker compares telemetry with release evidence from Flux, Kubernetes,
 image metadata, and Git. It treats a code change as a possible cause until the
